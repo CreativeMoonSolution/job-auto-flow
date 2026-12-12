@@ -15,11 +15,21 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
 
   Future<void> _signInWithEmail() async {
+    final email = _email.text.trim();
+    final password = _password.text;
+    if (email.isEmpty) {
+      _show('E-poçt daxil edin');
+      return;
+    }
+    if (password.isEmpty) {
+      _show('Şifrə daxil edin');
+      return;
+    }
     setState(() => _loading = true);
     try {
       await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _email.text.trim(),
-        password: _password.text,
+        email: email,
+        password: password,
       );
       // AuthGate avtomatik Home-ə keçir.
     } on FirebaseAuthException catch (e) {
@@ -32,11 +42,25 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _signUpWithEmail() async {
+    final email = _email.text.trim();
+    final password = _password.text;
+    if (email.isEmpty) {
+      _show('E-poçt daxil edin');
+      return;
+    }
+    if (password.isEmpty) {
+      _show('Şifrə daxil edin');
+      return;
+    }
+    if (password.length < 6) {
+      _show('Şifrə ən azı 6 simvol olmalıdır');
+      return;
+    }
     setState(() => _loading = true);
     try {
       await FirebaseAuth.instance.createUserWithEmailAndPassword(
-        email: _email.text.trim(),
-        password: _password.text,
+        email: email,
+        password: password,
       );
     } on FirebaseAuthException catch (e) {
       _show(e.message ?? 'Qeydiyyat alınmadı');
