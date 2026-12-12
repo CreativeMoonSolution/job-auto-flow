@@ -24,6 +24,8 @@ class _LoginScreenState extends State<LoginScreen> {
       // AuthGate avtomatik Home-ə keçir.
     } on FirebaseAuthException catch (e) {
       _show(e.message ?? 'Giriş alınmadı');
+    } catch (e) {
+      _show('Xəta: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -38,6 +40,8 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } on FirebaseAuthException catch (e) {
       _show(e.message ?? 'Qeydiyyat alınmadı');
+    } catch (e) {
+      _show('Xəta: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
