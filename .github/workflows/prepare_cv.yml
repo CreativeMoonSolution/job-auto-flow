@@ -27,7 +27,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: prepare-cv
+  group: prepare-cv-${{ inputs.user_id && format('{0}-{1}', inputs.user_id, inputs.job_ids) || 'shared' }}
   cancel-in-progress: false
 
 jobs:

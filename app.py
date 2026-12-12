@@ -895,7 +895,13 @@ class ScanRequest(BaseModel):
 
 
 @app.post("/api/v1/scan")
-def v1_scan(payload: ScanRequest, user: models.User = Depends(get_current_user)):
+def v1_scan(
+    payload: ScanRequest,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not db.query(models.Profile.id).filter(models.Profile.user_id == user.id).first():
+        raise HTTPException(status_code=400, detail="Skan üçün əvvəlcə profilinizi yadda saxlayın.")
     if payload.sources:
         picked = selected_sources(payload.sources)
         if not picked:
@@ -916,12 +922,21 @@ class GenerateCVPayload(BaseModel):
 def v1_generate_cv(
     payload: GenerateCVPayload,
     user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if not payload.job_ids:
         raise HTTPException(status_code=400, detail="CV üçün vakansiya seçilməyib.")
+    if not db.query(models.Profile.id).filter(models.Profile.user_id == user.id).first():
+        raise HTTPException(status_code=400, detail="CV üçün əvvəlcə profilinizi yadda saxlayın.")
+    job_ids = list(dict.fromkeys(payload.job_ids))
+    jobs = db.query(models.Job.id).filter(
+        models.Job.user_id == user.id, models.Job.id.in_(job_ids)
+    ).all()
+    if len(jobs) != len(job_ids):
+        raise HTTPException(status_code=404, detail="Vakansiya tapılmadı. Siyahını yeniləyin.")
     failed = telegram_bot._dispatch_workflow(
         "prepare_cv.yml",
-        {"job_ids": ",".join(payload.job_ids), "user_id": user.id},
+        {"job_ids": ",".join(job_ids), "user_id": user.id},
     )
     if failed:
         raise HTTPException(status_code=400, detail=failed)

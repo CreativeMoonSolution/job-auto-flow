@@ -1,78 +1,28 @@
-# Job Auto-Flow — Mobil Tətbiq (Flutter)
+# Job Auto-Flow for Android
 
-Android + iOS üçün Flutter mobil tətbiqi. Render-dəki FastAPI backend-ə bağlanır.
+The Azerbaijani Android app uses the platform's authenticated API for ranked vacancies, vacancy scans, profile management, tailored CV requests, and PDF downloads. It also supports system light and dark themes. **Nümunəyə bax** opens sample data without a Firebase project or network access.
 
-## Tələblər
+## Build and run
 
-- Flutter SDK (3.x)
-- Firebase layihəsi (Authentication: Email/Password + Google aktiv)
+Use Flutter 3.50 or newer, Java 17, and the Android SDK. Set up an emulator or connect an Android device, then run from this directory.
 
-## 1. Platform qovluqlarını yarat
-
-Bu kataloqda yalnız source (`lib/`, `pubspec.yaml`) var. Platform qovluqlarını (`android/`, `ios/`) yaratmaq üçün:
-
-```bash
-cd mobile
-flutter create --platforms=android,ios .
+```sh
 flutter pub get
-```
-
-> `flutter create .` mövcud `lib/` və `pubspec.yaml` fayllarını saxlayır, yalnız çatışmayan platform fayllarını əlavə edir.
-
-## 2. Firebase konfiqurasiyası
-
-1. `console.firebase.google.com` → layihəniz → **Project settings**
-2. **Android app** əlavə edin (package: `com.example.job_auto_flow`), `google-services.json` endirib `android/app/` qovluğuna qoyun.
-3. **iOS app** əlavə edin (bundle id: `com.example.jobAutoFlow`), `GoogleService-Info.plist` endirib `ios/Runner/` qovluğuna qoyun.
-
-### Google Sign-In üçün (yalnız Android)
-
-Android-də Google Sign-In işləməsi üçün Firebase-ə **SHA-1 barmaq izi** əlavə edilməlidir:
-
-```bash
-cd android
-./gradlew signingReport
-```
-
-`SHA1` dəyərini Firebase → Project settings → Android app → **Add fingerprint**-ə yapışdırın.
-
-## 3. Backend ünvanı
-
-`lib/api.dart` faylındakı `baseUrl` ilkin olaraq:
-
-```dart
-static const String baseUrl = 'https://job-auto-flow.onrender.com';
-```
-
-Lokal test üçün öz backend URL-inizlə əvəz edin.
-
-## 4. İşə sal
-
-```bash
 flutter run
 ```
 
-## Ekranlar
+To build an installable APK for testing, run `flutter build apk --debug`. To distribute a release, configure your Android signing key in `android/app/build.gradle.kts` and build with `flutter build appbundle`.
 
-| Tab | Funksiya |
-|---|---|
-| Proqram işə salınanda | Giriş (Email/Google) |
-| Profil | CV məlumatları + bacarıqlar (PUT /api/v1/profile) |
-| Vakansiyalar | Elanlar + skan başlat (GET /api/v1/jobs, POST /api/v1/scan) |
-| CV | Seçilmiş elanlara CV yarat (POST /api/v1/jobs/generate-cv) |
+## Connect Firebase and the platform
 
-## Backend endpoint-ləri (Render)
+1. In the Firebase project used by the API, register the Android application ID `com.example.job_auto_flow` and place its `google-services.json` in `android/app/`. The Gradle plugin reads the file when present.
+2. Enable Email/Password authentication. To use Google sign-in, also enable the Google provider, add your signing certificate fingerprints for the relevant build, and download the updated configuration.
+3. Ensure the FastAPI deployment sets `FIREBASE_PROJECT_ID` to the same project ID. The API defaults to `https://job-auto-flow.onrender.com`. To use a different HTTPS deployment, pass `--dart-define=API_BASE_URL=https://your-api.example.com` to your Flutter run or build command.
 
-- `GET /api/auth/me` — Firebase token → istifadəçi
-- `GET/PUT /api/v1/profile`
-- `GET /api/v1/jobs`
-- `POST /api/v1/scan`
-- `POST /api/v1/jobs/generate-cv`
-- `GET /api/v1/jobs/{id}/pdf`
-- `POST /api/v1/device-token` (FCM push üçün, növbəti addım)
+[Firebase setup documentation](https://firebase.google.com/docs/flutter/setup)
 
-## Hazırda olmayanlar (növbəti addımlar)
+## Scans and CVs
 
-- FCM push bildiriş
-- PDF-in yüklənməsi/görüntüsü app daxilində
-- CV üçün mənbə seçimi (hazırda boş siyahı = bütün 12 mənbə)
+Save your profile before starting a scan or requesting a CV. The server runs these tasks in the background. The app checks for updates every 15 seconds for three minutes after a request. Pull down or use the refresh button to check again later. When a PDF is ready, open its vacancy from **CV-lər** and tap **PDF-i yadda saxla** to choose a destination in Android's file picker.
+
+Run `flutter analyze` and `flutter test` to check the application.

@@ -138,29 +138,25 @@ def _save_seen_urls_to_db(user_id: str, urls):
 def _save_jobs_to_db(user_id: str, jobs: list[dict]):
     db = SessionLocal()
     try:
-        # Fresh siyahı: istifadəçinin əvvəlki elanlarını əvəz edirik.
-        db.query(models.Job).filter(models.Job.user_id == user_id).delete()
-        for j in jobs:
-            db.add(models.Job(
-                id=j.get("id"),
-                user_id=user_id,
-                source=j.get("source") or "",
-                job_url=j.get("job_url") or "",
-                company=j.get("company") or "",
-                title=j.get("title") or "",
-                match_score=int(j.get("match_score") or 0),
-                selected=bool(j.get("selected")),
-                hr_email=j.get("hr_email") or "",
-                cv_ready=bool(j.get("cv_ready")),
-                email_subject=j.get("email_subject") or "",
-                cover_letter=j.get("cover_letter") or "",
-                status=j.get("status") or "",
-                posted_at=j.get("posted_at") or "",
-                salary=j.get("salary") or "",
-                raw_text=j.get("raw_text") or "",
-                pdf_path=j.get("pdf_path") or "",
-                pdf_url=j.get("pdf_url") or "",
-            ))
+        existing = {
+            (job.job_url or "").rstrip("/"): job
+            for job in db.query(models.Job).filter(models.Job.user_id == user_id)
+        }
+        for result in jobs:
+            url = (result.get("job_url") or "").rstrip("/")
+            if not url:
+                continue
+            job = existing.get(url)
+            if job is None:
+                job = models.Job(user_id=user_id, job_url=result["job_url"])
+                db.add(job)
+                existing[url] = job
+            for field in ("source", "company", "title", "hr_email", "posted_at", "salary", "raw_text"):
+                setattr(job, field, result.get(field) or "")
+            job.match_score = int(result.get("match_score") or 0)
+            job.selected = bool(result.get("selected"))
+            if not job.cv_ready:
+                job.status = result.get("status") or ""
         db.commit()
     finally:
         db.close()

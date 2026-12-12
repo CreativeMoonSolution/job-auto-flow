@@ -4,6 +4,8 @@ Azərbaycan vakansiya saytlarını oxuyur, CV-yə uyğun elanları seçir və Te
 
 Canlı sayt: [job-auto-flow.onrender.com](https://job-auto-flow.onrender.com/)
 
+Android tətbiqi üçün [quraşdırma və istifadə təlimatı](mobile/README.md).
+
 ## Sistem mühərrikiyyəti
 
 ```mermaid
