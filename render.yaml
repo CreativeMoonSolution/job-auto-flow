@@ -20,6 +20,10 @@ services:
         sync: false
       - key: STATE_FERNET_KEY
         sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
       - key: GITHUB_TOKEN
         sync: false
       - key: GITHUB_REPOSITORY
