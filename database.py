@@ -14,9 +14,12 @@ load_dotenv()
 
 DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("INTERNAL_DATABASE_URL") or "").strip()
 
-# Render bəzən `postgres://` verir, SQLAlchemy isə `postgresql://` gözləyir.
+# Render `postgres://` verir; SQLAlchemy 2.1 default olaraq `psycopg` (v3) gözləyir,
+# bizdə isə `psycopg2-binary` var — ona görə explicit `+psycopg2` driver-ı seçirik.
 if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg2://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
 
 # Lokal tərtibat üçün SQLite fallback — PostgreSQL təyin olunmayanda rahat işləyir.
 _is_sqlite = False
