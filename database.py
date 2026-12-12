@@ -7,7 +7,7 @@ fallback istifadə olunur. Çox-istifadəçili mobile backend bunun əsasında q
 import os
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
@@ -44,3 +44,24 @@ def get_db():
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    _apply_light_migrations()
+
+
+def _apply_light_migrations():
+    """Alembic olmadan yüngül miqrasiya — mövcud cədvələ yeni sütunlar əlavə edir.
+
+    `create_all` yalnız YENİ cədvəlləri yaradır, mövcud cədvələ sütun əlavə etmir.
+    Deploy-dan sonra yeni sütunlar burada təmin olunur.
+    """
+    if engine.dialect.name != "postgresql":
+        return  # SQLite yeni DB-də artıq tam yaradılır
+    additions = {
+        "jobs": ["pdf_b64 TEXT"],
+    }
+    with engine.begin() as conn:
+        for table, cols in additions.items():
+            for col in cols:
+                try:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col}"))
+                except Exception as exc:
+                    print(f"Miqrasiya xətası ({table}.{col}): {exc}")
