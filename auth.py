@@ -1,7 +1,6 @@
 """Firebase Auth ilə JWT doğrulama + cari istifadəçi asılılığı.
 
-Firebase ID token Google İD tokenidir; `google-auth` ilə Google-ın açıq
-açar sertifikatları ilə imzalanması yoxlanılır (service account faylı lazım deyil).
+Firebase ID tokeni Firebase-in açıq sertifikatları ilə yoxlanılır.
 `aud` (audience) Firebase layihə identifikatoru olmalıdır.
 """
 
@@ -31,9 +30,14 @@ def _verify_firebase_token(token: str) -> dict:
             "FIREBASE_PROJECT_ID təyin edilməyib",
         )
     try:
-        return id_token.verify_oauth2_token(
+        payload = id_token.verify_firebase_token(
             token, google_requests.Request(), FIREBASE_PROJECT_ID
         )
+        if payload.get("iss") != f"https://securetoken.google.com/{FIREBASE_PROJECT_ID}":
+            raise ValueError("Invalid Firebase issuer")
+        if not isinstance(payload.get("sub"), str) or not 1 <= len(payload["sub"]) <= 128:
+            raise ValueError("Invalid Firebase subject")
+        return payload
     except Exception:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Yanlış və ya müddəti bitmiş token"

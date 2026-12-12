@@ -587,7 +587,10 @@ def _request_scan(sources: list[str] | None = None, user_id: str | None = None) 
         listed = state_sync._api(f"/repos/{repo}/actions/workflows/job_scanner.yml/runs?per_page=5")
     except Exception:
         listed = None
+    run_title = f"Job scan · {user_id or 'shared'}"
     for run in (listed or {}).get("workflow_runs") or []:
+        if run.get("display_title") != run_title:
+            continue
         if run.get("status") in ("queued", "in_progress", "waiting", "pending", "requested"):
             return "Skan artıq gedir. Bitəndə elanlar bura düşəcək."
     inputs = {}

@@ -1,4 +1,5 @@
 name: Auto Job Scanner
+run-name: "Job scan · ${{ inputs.user_id || 'shared' }}"
 
 on:
   workflow_dispatch:
@@ -18,7 +19,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: job-scan
+  group: job-scan-${{ inputs.user_id || 'shared' }}
   cancel-in-progress: false
 
 jobs:
