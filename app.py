@@ -8,16 +8,20 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi import Depends, FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from playwright.sync_api import sync_playwright
+from sqlalchemy.orm import Session
 import openpyxl
 
 import main
+import models
 import profiles
 import telegram_bot
+from auth import get_current_user
+from database import get_db, init_db
 
 @asynccontextmanager
 async def _lifespan(_app):
@@ -26,6 +30,11 @@ async def _lifespan(_app):
     except Exception as exc:
         print(f"Profillər açılmadı: {exc}")
         telegram_bot.report_failure("Profil", str(exc))
+    try:
+        init_db()
+    except Exception as exc:
+        print(f"Verilənlər bazası açılmadı: {exc}")
+        telegram_bot.report_failure("Verilənlər bazası", str(exc))
     telegram_bot.start_poller()
     yield
 
@@ -745,6 +754,140 @@ def download_excel():
         filename="applications.xlsx",
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+# ---------------------------------------------------------
+# MOBIL API (çox-istifadəçili) — Mərhələ 1
+# ---------------------------------------------------------
+class ProfileUpsert(BaseModel):
+    full_name: str = ""
+    headline: str = ""
+    email: str = ""
+    phone: str = ""
+    linkedin: str = ""
+    github: str = ""
+    location: str = ""
+    years_experience: int = 0
+    core_skills: list = []
+    experience: list = []
+    education: list = []
+    languages: list = []
+    cv_filename: str = ""
+
+
+class DeviceTokenPayload(BaseModel):
+    token: str
+    platform: str = "android"
+
+
+def _profile_to_dict(p: models.Profile) -> dict:
+    return {
+        "id": p.id,
+        "full_name": p.full_name or "",
+        "headline": p.headline or "",
+        "email": p.email or "",
+        "phone": p.phone or "",
+        "linkedin": p.linkedin or "",
+        "github": p.github or "",
+        "location": p.location or "",
+        "years_experience": p.years_experience or 0,
+        "core_skills": p.core_skills or [],
+        "experience": p.experience or [],
+        "education": p.education or [],
+        "languages": p.languages or [],
+        "cv_filename": p.cv_filename or "",
+    }
+
+
+def _job_to_dict(j: models.Job) -> dict:
+    return {
+        "id": j.id,
+        "source": j.source or "",
+        "job_url": j.job_url or "",
+        "company": j.company or "",
+        "title": j.title or "",
+        "match_score": j.match_score or 0,
+        "selected": bool(j.selected),
+        "hr_email": j.hr_email or "",
+        "cv_ready": bool(j.cv_ready),
+        "status": j.status or "",
+        "posted_at": j.posted_at or "",
+        "salary": j.salary or "",
+        "email_subject": j.email_subject or "",
+        "cover_letter": j.cover_letter or "",
+        "pdf_url": j.pdf_url or "",
+    }
+
+
+@app.get("/api/auth/me")
+def auth_me(user: models.User = Depends(get_current_user)):
+    return {
+        "id": user.id,
+        "firebase_uid": user.firebase_uid,
+        "email": user.email,
+        "name": user.name,
+        "plan": user.plan,
+    }
+
+
+@app.get("/api/v1/profile")
+def v1_get_profile(
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = db.query(models.Profile).filter(models.Profile.user_id == user.id).first()
+    if not profile:
+        return {"profile": None}
+    return {"profile": _profile_to_dict(profile)}
+
+
+@app.put("/api/v1/profile")
+def v1_save_profile(
+    payload: ProfileUpsert,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = db.query(models.Profile).filter(models.Profile.user_id == user.id).first()
+    if not profile:
+        profile = models.Profile(user_id=user.id)
+        db.add(profile)
+    data = payload.model_dump()
+    for key, value in data.items():
+        setattr(profile, key, value)
+    db.commit()
+    db.refresh(profile)
+    return {"ok": True, "profile": _profile_to_dict(profile)}
+
+
+@app.post("/api/v1/device-token")
+def v1_register_device(
+    payload: DeviceTokenPayload,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    existing = (
+        db.query(models.DeviceToken)
+        .filter(models.DeviceToken.user_id == user.id, models.DeviceToken.token == payload.token)
+        .first()
+    )
+    if not existing:
+        db.add(models.DeviceToken(user_id=user.id, token=payload.token, platform=payload.platform))
+        db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/v1/jobs")
+def v1_jobs(
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    jobs = (
+        db.query(models.Job)
+        .filter(models.Job.user_id == user.id)
+        .order_by(models.Job.match_score.desc())
+        .all()
+    )
+    return {"jobs": [_job_to_dict(j) for j in jobs]}
 
 
 if __name__ == "__main__":
