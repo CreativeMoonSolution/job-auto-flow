@@ -81,6 +81,7 @@ class Job(Base):
     raw_text = Column(Text)
     pdf_path = Column(Text)
     pdf_url = Column(Text)
+    pdf_b64 = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User", back_populates="jobs")

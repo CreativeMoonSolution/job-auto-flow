@@ -7,6 +7,11 @@ on:
         description: Vakansiya ID-ləri, vergüllə
         required: true
         type: string
+      user_id:
+        description: İstifadəçi ID (çox-istifadəçili rejim)
+        required: false
+        default: ""
+        type: string
       chat_id:
         description: Telegram söhbəti. Boşdursa fayl göndərilmir
         required: false
@@ -49,6 +54,8 @@ jobs:
       - name: Prepare CV
         env:
           JOB_IDS: ${{ inputs.job_ids }}
+          USER_ID: ${{ inputs.user_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DELIVER_CHAT: ${{ inputs.chat_id }}
           DELIVER_MESSAGE: ${{ inputs.message_id }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

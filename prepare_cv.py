@@ -8,9 +8,11 @@ import os
 import re
 
 import main
+import models
 import profiles
 import state_sync
 import telegram_bot
+from database import SessionLocal
 from playwright.sync_api import sync_playwright
 
 
@@ -79,7 +81,73 @@ def prepare(job: dict):
     return pdf_file
 
 
+def _run_multi_user(user_id: str):
+    """Çox-istifadəçili rejim: profil DB-dən, CV nəticəsi DB-yə yazılır."""
+    db = SessionLocal()
+    try:
+        p = db.query(models.Profile).filter(models.Profile.user_id == user_id).first()
+        if not p:
+            raise SystemExit("Profil tapılmadı. Əvvəl mobil app-dən profili qeyd edin.")
+        profile = {
+            "full_name": p.full_name or "",
+            "headline": p.headline or "",
+            "email": p.email or "",
+            "phone": p.phone or "",
+            "linkedin": p.linkedin or "",
+            "github": p.github or "",
+            "location": p.location or "",
+            "years_experience": p.years_experience or 0,
+            "core_skills": p.core_skills or [],
+            "experience": p.experience or [],
+            "education": p.education or [],
+            "languages": p.languages or [],
+        }
+    finally:
+        db.close()
+
+    ids = _ids()
+    if not ids:
+        raise SystemExit("JOB_IDS boşdur.")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(**_browser_kwargs())
+        try:
+            for job_id in ids:
+                db = SessionLocal()
+                try:
+                    job = db.query(models.Job).filter(models.Job.id == job_id, models.Job.user_id == user_id).first()
+                    if not job:
+                        print(f"Elan tapılmadı: {job_id}")
+                        continue
+                    job_dict = {
+                        "id": job.id,
+                        "title": job.title or "",
+                        "company": job.company or "",
+                        "raw_text": job.raw_text or "",
+                    }
+                    tailored = main.tailor_single_job(profile, job_dict)
+                    safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", f"{job.company}_{job.title}")[:50]
+                    pdf_file = main.OUTPUT_DIR / f"CV_{safe_name}.pdf"
+                    main.render_tailored_pdf(browser, profile, tailored, pdf_file)
+                    job.cv_ready = True
+                    job.pdf_b64 = base64.b64encode(pdf_file.read_bytes()).decode()
+                    job.pdf_url = f"/output/{pdf_file.name}"
+                    job.email_subject = tailored.get("email_subject") or f"Application: {job.title}"
+                    job.cover_letter = tailored.get("cover_letter") or ""
+                    job.status = "CV Ready"
+                    db.commit()
+                    print(f"CV ready: {job.company} — {job.title}")
+                finally:
+                    db.close()
+        finally:
+            browser.close()
+
+
 def main_run():
+    user_id = (os.getenv("USER_ID") or "").strip()
+    if user_id:
+        _run_multi_user(user_id)
+        return
     profiles.restore()
     ids = _ids()
     if not ids:

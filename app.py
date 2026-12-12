@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, UploadFile, File, HTTPException, Request
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from playwright.sync_api import sync_playwright
@@ -906,6 +906,38 @@ def v1_scan(payload: ScanRequest, user: models.User = Depends(get_current_user))
     if not detail.startswith(("Skan başladı", "Skan artıq gedir")):
         raise HTTPException(status_code=400, detail=detail)
     return {"ok": True, "detail": detail}
+
+
+class GenerateCVPayload(BaseModel):
+    job_ids: list[str] = []
+
+
+@app.post("/api/v1/jobs/generate-cv")
+def v1_generate_cv(
+    payload: GenerateCVPayload,
+    user: models.User = Depends(get_current_user),
+):
+    if not payload.job_ids:
+        raise HTTPException(status_code=400, detail="CV üçün vakansiya seçilməyib.")
+    failed = telegram_bot._dispatch_workflow(
+        "prepare_cv.yml",
+        {"job_ids": ",".join(payload.job_ids), "user_id": user.id},
+    )
+    if failed:
+        raise HTTPException(status_code=400, detail=failed)
+    return {"ok": True, "detail": "CV hazırlanır. Bir neçə dəqiqə çəkə bilər."}
+
+
+@app.get("/api/v1/jobs/{job_id}/pdf")
+def v1_job_pdf(
+    job_id: str,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    job = db.query(models.Job).filter(models.Job.id == job_id, models.Job.user_id == user.id).first()
+    if not job or not job.pdf_b64:
+        raise HTTPException(status_code=404, detail="PDF tapılmadı")
+    return Response(content=base64.b64decode(job.pdf_b64), media_type="application/pdf")
 
 
 if __name__ == "__main__":
