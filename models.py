@@ -112,3 +112,16 @@ class DeviceToken(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User", back_populates="devices")
+
+
+class ScannedUrl(Base):
+    """Hər istifadəçinin artıq bildirilmiş elan URL-ləri (dedup üçün)."""
+
+    __tablename__ = "scanned_urls"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
+    url = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User")

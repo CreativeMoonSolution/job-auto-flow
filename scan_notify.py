@@ -10,9 +10,11 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 import main
+import models
 import profiles
 import state_sync
 import telegram_bot
+from database import SessionLocal
 
 
 def _sources() -> list[str]:
@@ -86,7 +88,121 @@ def _build_jobs(raw_jobs: list[dict], scores: dict, browser) -> list[dict]:
     return final_jobs
 
 
+def _profile_from_db(user_id: str) -> dict | None:
+    db = SessionLocal()
+    try:
+        p = db.query(models.Profile).filter(models.Profile.user_id == user_id).first()
+        if not p:
+            return None
+        return {
+            "full_name": p.full_name or "",
+            "headline": p.headline or "",
+            "email": p.email or "",
+            "phone": p.phone or "",
+            "linkedin": p.linkedin or "",
+            "github": p.github or "",
+            "location": p.location or "",
+            "years_experience": p.years_experience or 0,
+            "core_skills": p.core_skills or [],
+            "experience": p.experience or [],
+            "education": p.education or [],
+            "languages": p.languages or [],
+        }
+    finally:
+        db.close()
+
+
+def _seen_urls_from_db(user_id: str) -> set[str]:
+    db = SessionLocal()
+    try:
+        rows = db.query(models.ScannedUrl).filter(models.ScannedUrl.user_id == user_id).all()
+        return {r.url.rstrip("/") for r in rows}
+    finally:
+        db.close()
+
+
+def _save_seen_urls_to_db(user_id: str, urls):
+    db = SessionLocal()
+    try:
+        existing = {r.url for r in db.query(models.ScannedUrl).filter(models.ScannedUrl.user_id == user_id).all()}
+        for url in urls:
+            url = str(url).rstrip("/")
+            if url and url not in existing:
+                db.add(models.ScannedUrl(user_id=user_id, url=url))
+                existing.add(url)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _save_jobs_to_db(user_id: str, jobs: list[dict]):
+    db = SessionLocal()
+    try:
+        # Fresh siyahı: istifadəçinin əvvəlki elanlarını əvəz edirik.
+        db.query(models.Job).filter(models.Job.user_id == user_id).delete()
+        for j in jobs:
+            db.add(models.Job(
+                id=j.get("id"),
+                user_id=user_id,
+                source=j.get("source") or "",
+                job_url=j.get("job_url") or "",
+                company=j.get("company") or "",
+                title=j.get("title") or "",
+                match_score=int(j.get("match_score") or 0),
+                selected=bool(j.get("selected")),
+                hr_email=j.get("hr_email") or "",
+                cv_ready=bool(j.get("cv_ready")),
+                email_subject=j.get("email_subject") or "",
+                cover_letter=j.get("cover_letter") or "",
+                status=j.get("status") or "",
+                posted_at=j.get("posted_at") or "",
+                salary=j.get("salary") or "",
+                raw_text=j.get("raw_text") or "",
+                pdf_path=j.get("pdf_path") or "",
+                pdf_url=j.get("pdf_url") or "",
+            ))
+        db.commit()
+    finally:
+        db.close()
+
+
+def _run_multi_user(user_id: str):
+    """Çox-istifadəçili rejim: profil DB-dən, nəticələr DB-yə yazılır."""
+    profile = _profile_from_db(user_id)
+    if not profile:
+        raise SystemExit("Profil tapılmadı. Əvvəl mobil app-dən profili qeyd edin.")
+    seen = _seen_urls_from_db(user_id)
+    manual = bool(os.getenv("SCAN_SOURCES", "").strip())
+    print(f"İstifadəçi: {user_id}. Əvvəlki elanlar: {len(seen)}")
+    skip = set() if manual else seen
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(**_browser_kwargs())
+        page = browser.new_page(
+            user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+        try:
+            raw_jobs = main.collect_source_jobs(page, profile, _sources(), skip, log=print)
+            print(f"Yeni vakansiya: {len(raw_jobs)}. Qiymətləndirilir...")
+            scores = main.score_jobs_batch(profile, raw_jobs)
+            fresh = _build_jobs(raw_jobs, scores, browser)
+        finally:
+            page.close()
+            browser.close()
+
+    _save_jobs_to_db(user_id, fresh)
+    for job in fresh:
+        for url in (job.get("job_urls") or [job.get("job_url")]):
+            seen.add(str(url).rstrip("/"))
+    _save_seen_urls_to_db(user_id, seen)
+    print(f"Skan bitdi. {len(fresh)} vakansiya DB-yə yazıldı.")
+
+
 def run():
+    user_id = (os.getenv("USER_ID") or "").strip()
+    if user_id:
+        _run_multi_user(user_id)
+        return
     profiles.restore()
     if not profiles.profile_file().exists() and not profiles.cv_file().exists():
         raise SystemExit("Profil və ya CV tapılmadı.")

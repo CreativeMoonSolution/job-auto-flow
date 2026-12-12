@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      user_id:
+        description: İstifadəçi ID (çox-istifadəçili rejim)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -57,6 +62,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           SCAN_SOURCES: ${{ inputs.sources }}
+          USER_ID: ${{ inputs.user_id }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python scan_notify.py
 
       - name: Telegrama xətanı yaz

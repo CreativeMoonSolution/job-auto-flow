@@ -890,6 +890,24 @@ def v1_jobs(
     return {"jobs": [_job_to_dict(j) for j in jobs]}
 
 
+class ScanRequest(BaseModel):
+    sources: list[str] = []
+
+
+@app.post("/api/v1/scan")
+def v1_scan(payload: ScanRequest, user: models.User = Depends(get_current_user)):
+    if payload.sources:
+        picked = selected_sources(payload.sources)
+        if not picked:
+            raise HTTPException(status_code=400, detail="Ən azı bir mənbə seç.")
+    else:
+        picked = None
+    detail = telegram_bot._request_scan(picked, user_id=user.id)
+    if not detail.startswith(("Skan başladı", "Skan artıq gedir")):
+        raise HTTPException(status_code=400, detail=detail)
+    return {"ok": True, "detail": detail}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")), reload=False)
