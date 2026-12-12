@@ -95,6 +95,7 @@ String friendlyError(Object error) {
 abstract interface class PlatformApi {
   Future<List<Job>> jobs();
   Future<Map<String, dynamic>?> profile();
+  Future<Map<String, dynamic>> importCv(Uint8List bytes);
   Future<Map<String, dynamic>> saveProfile(Map<String, dynamic> profile);
   Future<String> scan();
   Future<String> generateCv(String id);
@@ -124,6 +125,7 @@ class LiveApi implements PlatformApi {
     List<String> path, {
     Map<String, dynamic>? body,
     bool pdf = false,
+    Uint8List? upload,
   }) async {
     if (_origin.scheme != 'https' ||
         _origin.host.isEmpty ||
@@ -151,12 +153,14 @@ class LiveApi implements PlatformApi {
           'Authorization': 'Bearer $token',
           'Accept': pdf ? 'application/pdf' : 'application/json',
           if (body != null) 'Content-Type': 'application/json',
+          if (upload != null) 'Content-Type': 'application/pdf',
         });
       if (body != null) request.body = jsonEncode(body);
+      if (upload != null) request.bodyBytes = upload;
       return _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(_timeout);
+          .timeout(upload == null ? _timeout : const Duration(seconds: 90));
     }
 
     var response = await send(false);
@@ -171,6 +175,14 @@ class LiveApi implements PlatformApi {
     }
     if (response.statusCode == 404 && pdf) {
       throw const ApiFailure('PDF hazırda əlçatan deyil. Siyahını yeniləyin.');
+    }
+    if (response.statusCode == 404 && upload != null) {
+      throw const ApiFailure('CV idxalı serverdə hazırda əlçatan deyil.');
+    }
+    if (response.statusCode == 502 && upload != null) {
+      throw const ApiFailure(
+        'CV analizi hazırda əlçatan deyil. Yenidən cəhd edin.',
+      );
     }
     if (response.statusCode >= 500) {
       throw const ApiFailure(
@@ -205,6 +217,13 @@ class LiveApi implements PlatformApi {
   Future<Map<String, dynamic>?> profile() async =>
       _readJson(await _request('GET', ['profile']))['profile']
           as Map<String, dynamic>?;
+
+  @override
+  Future<Map<String, dynamic>> importCv(Uint8List bytes) async =>
+      _readJson(
+            await _request('POST', ['profile', 'import-cv'], upload: bytes),
+          )['profile']
+          as Map<String, dynamic>;
 
   @override
   Future<Map<String, dynamic>> saveProfile(
@@ -300,6 +319,9 @@ class DemoApi implements PlatformApi {
   Future<List<Job>> jobs() async => _jobs;
   @override
   Future<Map<String, dynamic>?> profile() async => _profile;
+  @override
+  Future<Map<String, dynamic>> importCv(Uint8List bytes) async =>
+      throw const ApiFailure('CV idxalı üçün hesabınıza daxil olun.');
   @override
   Future<Map<String, dynamic>> saveProfile(
     Map<String, dynamic> profile,

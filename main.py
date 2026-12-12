@@ -120,7 +120,9 @@ def clean_json(raw: str):
     return json.loads(raw)
 
 
-def ask_llm(system_prompt: str, user_prompt: str) -> str:
+def ask_llm(
+    system_prompt: str, user_prompt: str, *, timeout: float | None = None, attempts: int = 5
+) -> str:
     candidates = [
         MODEL,
         "gemini-3.5-flash-lite",
@@ -131,10 +133,11 @@ def ask_llm(system_prompt: str, user_prompt: str) -> str:
     models = list(dict.fromkeys(m for m in candidates if m))
     last_err = None
 
-    for attempt in range(5):
+    request_client = client if timeout is None else client.with_options(timeout=timeout, max_retries=0)
+    for attempt in range(attempts):
         m = models[attempt % len(models)]
         try:
-            resp = client.chat.completions.create(
+            resp = request_client.chat.completions.create(
                 model=m,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -174,11 +177,14 @@ def _profile_cache() -> Path:
     return profiles.profile_file()
 
 
+def extract_cv_pdf(reader: PdfReader) -> tuple[str, list[str]]:
+    cv_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    return cv_text, extract_pdf_links(reader)
+
+
 def parse_cv_pdf(pdf_path: str) -> dict:
     print(f"[1/4] {pdf_path} analiz edilir...")
-    reader = PdfReader(pdf_path)
-    cv_text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    pdf_links = extract_pdf_links(reader)
+    cv_text, pdf_links = extract_cv_pdf(PdfReader(pdf_path))
 
     sys_p = "Sən peşəkar HR və ATS analitikisən. Yalnız təmiz JSON qaytar."
     usr_p = f"""Aşağıdakı CV mətnini və PDF-dən çıxarılan hiperlinkləri analiz et.
