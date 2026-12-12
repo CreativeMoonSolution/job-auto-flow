@@ -10,5 +10,7 @@ state.json.enc
 cv.pdf
 profiles/
 .playwright/
+*.db
+job_autoflow.db
 information/video/node_modules/
 information/video/.remotion/
