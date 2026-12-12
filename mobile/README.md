@@ -23,6 +23,8 @@ To build an installable APK for testing, run `flutter build apk --debug`. To dis
 
 ## Scans and CVs
 
+In **Profil**, tap **PDF-dən CV idxal et** to choose an existing CV and prefill your profile. Review the extracted information and tap **Profili yadda saxla** to save it. Import supports PDFs with selectable text up to 8 MB and 20 pages. The server sends extracted text and links to the configured CV analysis provider. The uploaded PDF is processed in memory.
+
 Save your profile before starting a scan or requesting a CV. The server runs these tasks in the background. The app checks for updates every 15 seconds for three minutes after a request. Pull down or use the refresh button to check again later. When a PDF is ready, open its vacancy from **CV-lər** and tap **PDF-i yadda saxla** to choose a destination in Android's file picker.
 
 Run `flutter analyze` and `flutter test` to check the application.

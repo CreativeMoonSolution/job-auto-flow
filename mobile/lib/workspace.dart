@@ -243,6 +243,7 @@ class _WorkspaceState extends State<Workspace> {
                       active: _tab == 2,
                       api: _api,
                       email: widget.email,
+                      allowImport: !widget.demo,
                       onSignOut: _signingOut ? null : _signOut,
                     ),
                   ),

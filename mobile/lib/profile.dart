@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'platform_api.dart';
@@ -12,6 +13,8 @@ const _fields = {
   'linkedin': 'LinkedIn',
   'github': 'GitHub',
   'core_skills': 'Əsas bacarıqlar',
+  'education': 'Təhsil',
+  'languages': 'Dillər',
 };
 
 class ProfilePage extends StatefulWidget {
@@ -21,12 +24,14 @@ class ProfilePage extends StatefulWidget {
     required this.api,
     required this.email,
     required this.onSignOut,
+    this.allowImport = true,
   });
 
   final bool active;
   final PlatformApi api;
   final String email;
   final VoidCallback? onSignOut;
+  final bool allowImport;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -38,8 +43,11 @@ class _ProfilePageState extends State<ProfilePage> {
     for (final key in _fields.keys) key: TextEditingController(),
   };
   Map<String, dynamic> _profile = {};
-  bool _started = false, _loading = false, _saving = false;
-  String? _loadError, _saveError, _message;
+  bool _started = false, _loading = false, _saving = false, _importing = false;
+  int _importRevision = 0;
+  String? _loadError, _saveError, _message, _importError, _importNotice;
+
+  bool get _busy => _saving || _importing;
 
   @override
   void initState() {
@@ -70,14 +78,9 @@ class _ProfilePageState extends State<ProfilePage> {
     try {
       final profile = await widget.api.profile();
       if (!mounted) return;
-      _profile = profile ?? {};
+      _profile = Map.of(profile ?? {});
       for (final entry in _inputs.entries) {
-        final value = _profile[entry.key];
-        entry.value.text = switch (entry.key) {
-          'core_skills' => value is List ? value.join(', ') : '',
-          'email' => value?.toString() ?? widget.email,
-          _ => value?.toString() ?? '',
-        };
+        entry.value.text = _fieldText(entry.key, _profile[entry.key]);
       }
     } catch (error) {
       if (mounted) setState(() => _loadError = friendlyError(error));
@@ -86,8 +89,54 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  String _fieldText(String key, Object? value) => switch (key) {
+    'core_skills' => value is List ? value.join(', ') : '',
+    'education' || 'languages' => value is List ? value.join('\n') : '',
+    'email' => value?.toString() ?? widget.email,
+    _ => value?.toString() ?? '',
+  };
+
+  Future<void> _importCv() async {
+    if (_busy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _importing = true;
+      _importError = null;
+    });
+    try {
+      final bytes = await const MethodChannel('job_auto_flow/documents')
+          .invokeMethod<Uint8List>('pickPdf');
+      if (bytes == null || !mounted) return;
+      final draft = await widget.api.importCv(bytes);
+      if (!mounted) return;
+      setState(() {
+        _profile.addAll(draft);
+        for (final entry in draft.entries) {
+          _inputs[entry.key]?.text = _fieldText(entry.key, entry.value);
+        }
+        _importRevision++;
+        _message = null;
+        _saveError = null;
+        _importNotice =
+            'CV məlumatları əlavə edildi. Yoxlayın və profili yadda saxlayın.';
+      });
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(
+          () => _importError = error.code == 'pdf_too_large'
+              ? 'PDF faylı 8 MB-dan böyükdür.'
+              : 'PDF faylını açmaq mümkün olmadı.',
+        );
+      }
+    } catch (error) {
+      if (mounted) setState(() => _importError = friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
   Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
+    if (_busy || !_form.currentState!.validate()) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _saving = true;
@@ -97,6 +146,10 @@ class _ProfilePageState extends State<ProfilePage> {
     final payload = Map<String, dynamic>.of(_profile)..remove('id');
     for (final entry in _inputs.entries) {
       final value = entry.value.text.trim();
+      if (payload[entry.key] is List &&
+          value == _fieldText(entry.key, payload[entry.key]).trim()) {
+        continue;
+      }
       payload[entry.key] = switch (entry.key) {
         'years_experience' => int.tryParse(value) ?? 0,
         'core_skills' =>
@@ -106,6 +159,7 @@ class _ProfilePageState extends State<ProfilePage> {
               .where((skill) => skill.isNotEmpty)
               .toSet()
               .toList(),
+        'education' || 'languages' => _lines(value),
         _ => value,
       };
     }
@@ -115,6 +169,7 @@ class _ProfilePageState extends State<ProfilePage> {
         setState(() {
           _profile = saved;
           _message = 'Profil yadda saxlanıldı.';
+          _importNotice = null;
         });
       }
     } catch (error) {
@@ -123,6 +178,12 @@ class _ProfilePageState extends State<ProfilePage> {
       if (mounted) setState(() => _saving = false);
     }
   }
+
+  List<String> _lines(String text) => text
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList();
 
   Widget _field(String key) {
     final keyboard = switch (key) {
@@ -136,10 +197,12 @@ class _ProfilePageState extends State<ProfilePage> {
       padding: const EdgeInsets.only(bottom: 12),
       child: TextFormField(
         controller: _inputs[key],
-        enabled: !_saving,
+        enabled: !_busy,
         keyboardType: keyboard,
         textInputAction: TextInputAction.next,
-        maxLines: key == 'core_skills' ? 2 : 1,
+        maxLines: ['core_skills', 'education', 'languages'].contains(key)
+            ? 2
+            : 1,
         decoration: InputDecoration(
           labelText: _fields[key],
           helperText: key == 'core_skills'
@@ -165,6 +228,54 @@ class _ProfilePageState extends State<ProfilePage> {
           return null;
         },
       ),
+    );
+  }
+
+  Widget _experienceFields() {
+    final entries = _profile['experience'] as List? ?? const [];
+    return ExpansionTile(
+      title: Text('İş yerləri · ${entries.length}'),
+      children: [
+        for (final (index, entry) in entries.indexed)
+          if (entry is Map<String, dynamic>)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                children: [
+                  for (final (key, label) in const [
+                    ('company', 'Şirkət'),
+                    ('role', 'Vəzifə'),
+                    ('period', 'Dövr'),
+                    ('highlights', 'Nailiyyətlər və öhdəliklər'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: TextFormField(
+                        key: ValueKey((_importRevision, index, key)),
+                        enabled: !_busy,
+                        initialValue: key == 'highlights' && entry[key] is List
+                            ? (entry[key] as List).join('\n')
+                            : entry[key]?.toString() ?? '',
+                        decoration: InputDecoration(labelText: label),
+                        maxLines: key == 'highlights' ? 4 : 1,
+                        onChanged: (value) {
+                          final updated = List<dynamic>.of(
+                            _profile['experience'] as List,
+                          );
+                          updated[index] = {
+                            ...updated[index] as Map<String, dynamic>,
+                            key: key == 'highlights'
+                                ? _lines(value)
+                                : value.trim(),
+                          };
+                          _profile['experience'] = updated;
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+      ],
     );
   }
 
@@ -197,7 +308,33 @@ class _ProfilePageState extends State<ProfilePage> {
                 onPressed: _load,
                 child: const Text('Yenidən cəhd et'),
               ),
-            ] else
+            ] else ...[
+              if (widget.allowImport) ...[
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _importCv,
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: Text(
+                    _importing ? 'CV analiz edilir…' : 'PDF-dən CV idxal et',
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Məlumatları çıxarmaq üçün PDF analizə göndərilir. Maksimum 8 MB.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (_importing) const LinearProgressIndicator(),
+                if (_importError != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _importError!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                if (_importNotice != null)
+                  Semantics(liveRegion: true, child: Text(_importNotice!)),
+                const SizedBox(height: 20),
+              ],
               Form(
                 key: _form,
                 child: Column(
@@ -216,6 +353,11 @@ class _ProfilePageState extends State<ProfilePage> {
                       'location',
                     ])
                       _field(key),
+                    if (_profile['experience'] is List &&
+                        (_profile['experience'] as List).isNotEmpty)
+                      _experienceFields(),
+                    _field('education'),
+                    _field('languages'),
                     const SizedBox(height: 8),
                     Text(
                       'Peşəkar məlumatlar',
@@ -241,7 +383,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       Semantics(liveRegion: true, child: Text(_message!)),
                     const SizedBox(height: 8),
                     FilledButton.icon(
-                      onPressed: _saving ? null : _save,
+                      onPressed: _busy ? null : _save,
                       icon: const Icon(Icons.check_rounded),
                       label: Text(
                         _saving ? 'Yadda saxlanılır…' : 'Profili yadda saxla',
@@ -250,9 +392,10 @@ class _ProfilePageState extends State<ProfilePage> {
                   ],
                 ),
               ),
+            ],
             const SizedBox(height: 28),
             OutlinedButton.icon(
-              onPressed: _saving ? null : widget.onSignOut,
+              onPressed: _busy ? null : widget.onSignOut,
               icon: const Icon(Icons.logout_rounded),
               label: const Text('Çıxış'),
             ),

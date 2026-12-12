@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:job_auto_flow/main.dart';
@@ -89,8 +90,16 @@ void main() {
       'Aylin',
     );
     final save = find.text('Profili yadda saxla');
-    await tester.drag(find.byType(ListView), const Offset(0, -560));
-    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      save.hitTestable(),
+      350,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(api.saved?['full_name'], 'Aylin');
@@ -99,6 +108,72 @@ void main() {
     ]);
     expect(find.text('Profil yadda saxlanıldı.'), findsOneWidget);
   });
+
+  testWidgets(
+    'PDF import fills a draft without saving and preserves missing fields',
+    (tester) async {
+      phoneViewport(tester);
+      final api = _ProfileApi();
+      const channel = MethodChannel('job_auto_flow/documents');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final bytes = Uint8List.fromList('%PDF-test'.codeUnits);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'pickPdf');
+        return bytes;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Workspace(
+            createApi: () => api,
+            email: '',
+            signOut: () async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Profil'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'E-poçt'),
+        'user@example.com',
+      );
+      await tester.tap(find.text('PDF-dən CV idxal et'));
+      await tester.pumpAndSettle();
+
+      expect(api.imported, bytes);
+      expect(api.saved, isNull);
+      expect(find.text('Leyla Əliyeva'), findsOneWidget);
+      expect(find.text('user@example.com'), findsOneWidget);
+      expect(
+        find.text(
+          'CV məlumatları əlavə edildi. Yoxlayın və profili yadda saxlayın.',
+        ),
+        findsOneWidget,
+      );
+
+      final save = find.text('Profili yadda saxla');
+      await tester.scrollUntilVisible(
+        save.hitTestable(),
+        350,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(api.saved?['full_name'], 'Leyla Əliyeva');
+      expect(api.saved?['email'], 'user@example.com');
+      expect(api.saved?['experience'], [
+        {'company': 'Yeni şirkət'},
+      ]);
+      expect(api.saved?['education'], ['Bakı Dövlət Universiteti']);
+    },
+  );
 }
 
 class _RetryApi extends DemoApi {
@@ -116,6 +191,19 @@ class _RetryApi extends DemoApi {
 
 class _ProfileApi extends DemoApi {
   Map<String, dynamic>? saved;
+  Uint8List? imported;
+
+  @override
+  Future<Map<String, dynamic>> importCv(Uint8List bytes) async {
+    imported = bytes;
+    return {
+      'full_name': 'Leyla Əliyeva',
+      'experience': [
+        {'company': 'Yeni şirkət'},
+      ],
+      'education': ['Bakı Dövlət Universiteti'],
+    };
+  }
 
   @override
   Future<Map<String, dynamic>?> profile() async => {
