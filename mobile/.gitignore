@@ -1,0 +1,17 @@
+# Flutter build artifactlari (flutter create . ilə də yaradılır)
+.dart_tool/
+.packages
+build/
+pubspec.lock
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android
+android/.gradle/
+android/local.properties
+android/app/google-services.json
+
+# iOS
+ios/Pods/
+ios/Runner/GoogleService-Info.plist
+ios/Flutter/ephemeral/
