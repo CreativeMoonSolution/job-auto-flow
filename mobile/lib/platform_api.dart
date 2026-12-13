@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:http/http.dart' as http;
 
 class Job {
@@ -92,12 +93,48 @@ String friendlyError(Object error) {
   return 'Əməliyyat baş tutmadı. Yenidən cəhd edin.';
 }
 
+enum ScanStatus { queued, running, completed, failed }
+
+class ScanOperation {
+  const ScanOperation({
+    required this.id,
+    required this.status,
+    this.total = 0,
+    this.processed = 0,
+    this.currentSource,
+  });
+
+  factory ScanOperation.fromJson(Map<String, dynamic> json) {
+    final progress = json['progress'] as Map<String, dynamic>?;
+    return ScanOperation(
+      id: json['id'] as String,
+      status: ScanStatus.values.byName(json['status'] as String),
+      total: progress?['total'] as int? ?? 0,
+      processed: progress?['processed'] as int? ?? 0,
+      currentSource: progress?['current_source'] as String?,
+    );
+  }
+
+  final String id;
+  final ScanStatus status;
+  final int total, processed;
+  final String? currentSource;
+
+  bool get active =>
+      status == ScanStatus.queued || status == ScanStatus.running;
+}
+
+typedef ScanState = ({List<String> sources, ScanOperation? operation});
+typedef ScanSubmission = ({String message, ScanOperation? operation});
+
 abstract interface class PlatformApi {
   Future<List<Job>> jobs();
   Future<Map<String, dynamic>?> profile();
   Future<Map<String, dynamic>> importCv(Uint8List bytes);
   Future<Map<String, dynamic>> saveProfile(Map<String, dynamic> profile);
-  Future<String> scan();
+  Future<ScanState?> scanState();
+  Future<ScanSubmission> scan({List<String> sources = const []});
+  Future<ScanOperation> scanOperation(String id);
   Future<String> generateCv(String id);
   Future<Uint8List> pdf(String id);
   void close();
@@ -106,14 +143,13 @@ abstract interface class PlatformApi {
 class LiveApi implements PlatformApi {
   LiveApi(this.user, {http.Client? client, Uri? origin})
     : _client = client ?? http.Client(),
-      _origin =
-          origin ??
-          Uri.parse(
-            const String.fromEnvironment(
-              'API_BASE_URL',
-              defaultValue: 'https://job-auto-flow.onrender.com',
-            ),
-          );
+      _origin = origin ?? _configuredOrigin();
+
+  static Uri _configuredOrigin() {
+    const configured = String.fromEnvironment('API_BASE_URL');
+    if (configured.isNotEmpty) return Uri.parse(configured);
+    return kIsWeb ? Uri.parse(Uri.base.origin) : Uri();
+  }
 
   final User user;
   final http.Client _client;
@@ -126,8 +162,16 @@ class LiveApi implements PlatformApi {
     Map<String, dynamic>? body,
     bool pdf = false,
     Uint8List? upload,
+    bool allowMissingRoute = false,
   }) async {
-    if (_origin.scheme != 'https' ||
+    final isLoopback =
+        _origin.scheme == 'http' &&
+        (_origin.host == '127.0.0.1' ||
+            (kIsWeb && _origin.host == 'localhost'));
+    final isPilotTunnel =
+        isLoopback &&
+        (kDebugMode || (kIsWeb && _origin.origin == Uri.base.origin));
+    if ((_origin.scheme != 'https' && !isPilotTunnel) ||
         _origin.host.isEmpty ||
         _origin.userInfo.isNotEmpty ||
         _origin.hasQuery ||
@@ -166,6 +210,10 @@ class LiveApi implements PlatformApi {
     var response = await send(false);
     if (response.statusCode == 401) response = await send(true);
     if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response;
+    }
+    if (allowMissingRoute &&
+        (response.statusCode == 404 || response.statusCode == 405)) {
       return response;
     }
     if (response.statusCode == 401 || response.statusCode == 403) {
@@ -233,12 +281,39 @@ class LiveApi implements PlatformApi {
           as Map<String, dynamic>;
 
   @override
-  Future<String> scan() async =>
-      _readJson(
-            await _request('POST', ['scan'], body: {'sources': []}),
-          )['detail']
-          as String? ??
-      'Skan sorğusu göndərildi.';
+  Future<ScanState?> scanState() async {
+    final response = await _request('GET', ['scan'], allowMissingRoute: true);
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    final data = _readJson(response);
+    final operation = data['operation'] as Map<String, dynamic>?;
+    return (
+      sources: (data['sources'] as List<dynamic>).cast<String>(),
+      operation: operation == null ? null : ScanOperation.fromJson(operation),
+    );
+  }
+
+  @override
+  Future<ScanSubmission> scan({List<String> sources = const []}) async {
+    final data = _readJson(
+      await _request('POST', ['scan'], body: {'sources': sources}),
+    );
+    final operation = data['operation'] as Map<String, dynamic>?;
+    final id = data['operation_id'] as String?;
+    return (
+      message: data['detail'] as String? ?? 'Skan sorğusu göndərildi.',
+      operation: operation != null
+          ? ScanOperation.fromJson(operation)
+          : id == null
+          ? null
+          : ScanOperation(id: id, status: ScanStatus.queued),
+    );
+  }
+
+  @override
+  Future<ScanOperation> scanOperation(String id) async =>
+      ScanOperation.fromJson(
+        _readJson(await _request('GET', ['operations', id])),
+      );
 
   @override
   Future<String> generateCv(String id) async =>
@@ -327,8 +402,15 @@ class DemoApi implements PlatformApi {
     Map<String, dynamic> profile,
   ) async => _profile = Map.of(profile);
   @override
-  Future<String> scan() async =>
-      'Nümunə rejimində hazır vakansiyalar göstərilir.';
+  Future<ScanState?> scanState() async => null;
+  @override
+  Future<ScanSubmission> scan({List<String> sources = const []}) async => (
+    message: 'Nümunə rejimində hazır vakansiyalar göstərilir.',
+    operation: null,
+  );
+  @override
+  Future<ScanOperation> scanOperation(String id) async =>
+      throw const ApiFailure('Bu skan əməliyyatı tapılmadı.');
   @override
   Future<String> generateCv(String id) async =>
       'PDF hazırlamaq üçün hesabınıza daxil olun.';

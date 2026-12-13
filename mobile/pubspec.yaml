@@ -1,5 +1,5 @@
 name: job_auto_flow
-description: Job Auto-Flow for Android
+description: Job Auto-Flow for Android and web
 publish_to: none
 version: 1.0.0+1
 
@@ -16,6 +16,7 @@ dependencies:
   http: ^1.5.0
   url_launcher: ^6.3.2
   material_ui: ^1.13.0
+  web: ^1.1.2
 
 dev_dependencies:
   flutter_test:

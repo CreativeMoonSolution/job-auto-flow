@@ -1,0 +1,99 @@
+x-app-environment: &app-environment
+  JOB_RUNTIME: oci
+  DATABASE_URL: postgresql://jobflow:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.oci}@db:5432/jobflow
+  AI_SERVICE_URL: http://ai:8000
+  AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env.oci}
+  AI_MODEL_SCOPE: ${AI_MODEL_SCOPE:-private}
+  JOB_CATALOG_TERMS: ${JOB_CATALOG_TERMS:-Analitik,Proqramçı,Mühasib,Satış,Müştəri xidməti,Marketinq}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: jobflow
+      POSTGRES_DB: jobflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.oci}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "jobflow", "-d", "jobflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  ai:
+    build:
+      context: .
+      target: ai
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env.oci}
+      AI_MODEL_NAME: ${AI_MODEL_NAME:-}
+      AI_MODEL_BASE_URL: ${AI_MODEL_BASE_URL:-}
+      AI_MODEL_API_KEY: ${AI_MODEL_API_KEY:-}
+      AI_MODEL_SCOPE: ${AI_MODEL_SCOPE:-private}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=15)"]
+      interval: 20s
+      timeout: 25s
+      start_period: 45s
+      retries: 6
+
+  api:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      <<: *app-environment
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID in .env.oci}
+    depends_on:
+      db:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - documents:/app/documents:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=15)"]
+      interval: 20s
+      timeout: 25s
+      start_period: 45s
+      retries: 6
+
+  worker:
+    build:
+      context: .
+      target: worker
+    restart: unless-stopped
+    logging: *logging
+    init: true
+    environment: *app-environment
+    shm_size: 256m
+    volumes:
+      - documents:/app/documents
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/job-flow-worker-ready"]
+      interval: 20s
+      timeout: 15s
+      start_period: 45s
+      retries: 6
+
+volumes:
+  database:
+  documents:

@@ -1,0 +1,26 @@
+services:
+  web:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      JOBFLOW_WEB_SITE: ${JOBFLOW_WEB_SITE:-http://:80}
+    ports:
+      - "${JOBFLOW_WEB_BIND:-127.0.0.1}:${JOBFLOW_WEB_HTTP_PORT:-8080}:80"
+      - "${JOBFLOW_WEB_BIND:-127.0.0.1}:${JOBFLOW_WEB_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./ops/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv:ro
+      - web_certs:/data
+      - web_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+volumes:
+  web_certs:
+  web_config:

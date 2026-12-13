@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -13,8 +16,24 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   FirebaseAuth? auth;
   try {
-    await Firebase.initializeApp();
-    auth = FirebaseAuth.instance;
+    const webConfig = String.fromEnvironment('FIREBASE_WEB_CONFIG');
+    if (!kIsWeb || webConfig.isNotEmpty) {
+      final config = kIsWeb
+          ? jsonDecode(webConfig) as Map<String, dynamic>
+          : null;
+      await Firebase.initializeApp(
+        options: config == null
+            ? null
+            : FirebaseOptions(
+                apiKey: config['apiKey'] as String,
+                appId: config['appId'] as String,
+                messagingSenderId: config['messagingSenderId'] as String,
+                projectId: config['projectId'] as String,
+                authDomain: config['authDomain'] as String,
+              ),
+      );
+      auth = FirebaseAuth.instance;
+    }
   } on FirebaseException catch (error) {
     debugPrint('Firebase initialization: ${error.code}');
   } catch (error) {
@@ -133,6 +152,7 @@ class _JobAutoFlowAppState extends State<JobAutoFlowApp> {
             email: user.email ?? '',
             signOut: () async {
               await widget.auth!.signOut();
+              if (kIsWeb) return;
               try {
                 if (await _google.isSignedIn()) await _google.signOut();
               } on PlatformException catch (error) {
@@ -368,8 +388,7 @@ class _SignInPageState extends State<SignInPage> {
                                       }
                                       if (mounted) {
                                         setState(
-                                          () => _message =
-                                              'Hesab mövcuddursa, bərpa linki göndəriləcək.',
+                                          () => _message = 'Hesab mövcuddursa, bərpa linki göndəriləcək.',
                                         );
                                       }
                                     }),
@@ -394,6 +413,12 @@ class _SignInPageState extends State<SignInPage> {
                           onPressed: _busy
                               ? null
                               : () => _run(() async {
+                                  if (kIsWeb) {
+                                    await widget.auth!.signInWithPopup(
+                                      GoogleAuthProvider(),
+                                    );
+                                    return;
+                                  }
                                   final user = await widget.google.signIn();
                                   if (user == null) return;
                                   final tokens = await user.authentication;

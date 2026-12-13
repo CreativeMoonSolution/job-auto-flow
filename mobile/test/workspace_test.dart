@@ -74,6 +74,64 @@ void main() {
     expect(find.text('Senior Product Designer'), findsOneWidget);
   });
 
+  testWidgets('scan sends the selected source and follows server progress', (
+    tester,
+  ) async {
+    phoneViewport(tester);
+    final api = _ScanApi();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Workspace(createApi: () => api, email: '', signOut: () async {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Yeni skan'));
+    // The busy indicator behind the picker keeps scheduling frames.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'busy.az'));
+    await tester.pump();
+    await tester.tap(find.text('Skanı başlat (1)'));
+    await tester.pumpAndSettle();
+
+    expect(api.submitted, ['https://busy.az/vacancies']);
+    expect(find.text('Skan növbədədir'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.ancestor(
+              of: find.text('Yeni skan'),
+              matching: find.bySubtype<FilledButton>(),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    api.operation = const ScanOperation(
+      id: 'scan',
+      status: ScanStatus.running,
+      total: 1,
+      currentSource: 'https://busy.az/vacancies',
+    );
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Skan icra olunur'), findsOneWidget);
+    expect(find.text('Hazırda yoxlanır · busy.az'), findsOneWidget);
+
+    api.operation = const ScanOperation(
+      id: 'scan',
+      status: ScanStatus.completed,
+      total: 1,
+      processed: 1,
+    );
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Skan tamamlandı'), findsOneWidget);
+    expect(find.text('1/1 mənbə yoxlanıb'), findsOneWidget);
+    expect(api.jobsRequests, 2);
+  });
+
   testWidgets('profile saves preserve structured CV data', (tester) async {
     final api = _ProfileApi();
     phoneViewport(tester);
@@ -187,6 +245,38 @@ class _RetryApi extends DemoApi {
     }
     return super.jobs();
   }
+}
+
+class _ScanApi extends DemoApi {
+  ScanOperation? operation;
+  List<String>? submitted;
+  int jobsRequests = 0;
+
+  @override
+  Future<List<Job>> jobs() {
+    jobsRequests++;
+    return super.jobs();
+  }
+
+  @override
+  Future<ScanState?> scanState() async => (
+    sources: ['https://busy.az/vacancies', 'https://jobsearch.az/vacancies'],
+    operation: operation,
+  );
+
+  @override
+  Future<ScanSubmission> scan({List<String> sources = const []}) async {
+    submitted = sources;
+    operation = ScanOperation(
+      id: 'scan',
+      status: ScanStatus.queued,
+      total: sources.length,
+    );
+    return (message: 'Skan növbədədir.', operation: operation);
+  }
+
+  @override
+  Future<ScanOperation> scanOperation(String id) async => operation!;
 }
 
 class _ProfileApi extends DemoApi {

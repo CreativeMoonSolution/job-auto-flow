@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy encrypted Job Auto Flow backup from Oracle
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/job-auto-flow/oracle.env
+ExecStart=/bin/bash %h/job-auto-flow/ops/pull-backup.sh ${JOBFLOW_SSH_TARGET} %h/.ssh/job-auto-flow-oci %h/.local/share/job-auto-flow/backup/archives
+UMask=0077

@@ -126,3 +126,23 @@ class ScannedUrl(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User")
+
+
+class SourceSnapshot(Base):
+    __tablename__ = "source_snapshots"
+
+    source = Column(Text, primary_key=True)
+    vacancies = Column(JSON, nullable=False)
+    refreshed_at = Column(DateTime, nullable=False)
+
+
+class BackgroundOperation(Base):
+    __tablename__ = "background_operations"
+
+    id = Column(String, primary_key=True, default=_uuid)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="queued", index=True)
+    payload = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)

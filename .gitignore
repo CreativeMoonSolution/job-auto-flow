@@ -1,8 +1,10 @@
 .env
+.env.oci
 .venv/
 __pycache__/
 *.pyc
 output/
+documents/
 applications.xlsx
 profile.json
 state.json

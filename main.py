@@ -4,6 +4,8 @@ import json
 import time
 import smtplib
 from datetime import date, datetime, timedelta
+from functools import lru_cache
+from html import escape
 from pathlib import Path
 from email.message import EmailMessage
 import urllib.request
@@ -12,6 +14,7 @@ from urllib.parse import quote_plus, urljoin, urlparse
 from dotenv import load_dotenv
 from pypdf import PdfReader
 from openai import OpenAI
+from requests import post
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 import openpyxl
@@ -19,11 +22,22 @@ from openpyxl.styles import Font, PatternFill
 
 load_dotenv()
 
-client = OpenAI(
-    api_key=os.getenv("LLM_API_KEY"),
-    base_url=os.getenv("LLM_BASE_URL"),
-    timeout=25.0,
-)
+OCI_RUNTIME = os.getenv("JOB_RUNTIME") == "oci"
+
+
+@lru_cache(maxsize=1)
+def _legacy_client():
+    return OpenAI(
+        api_key=os.getenv("LLM_API_KEY"),
+        base_url=os.getenv("LLM_BASE_URL"),
+        timeout=25.0,
+    )
+
+
+class AIUnavailable(RuntimeError):
+    pass
+
+
 MODEL = os.getenv("LLM_MODEL_NAME", "gemini-3.5-flash-lite")
 MIN_SCORE = int(os.getenv("MIN_MATCH_SCORE", "75"))
 MAX_JOBS = int(os.getenv("MAX_JOBS_PER_SOURCE", "15"))
@@ -34,6 +48,7 @@ EXCEL_PATH = Path("applications.xlsx")
 PROFILE_CACHE = Path("profile.json")
 OUTPUT_DIR = Path("output")
 OUTPUT_DIR.mkdir(exist_ok=True)
+DOCUMENTS_DIR = Path(os.getenv("JOB_DOCUMENTS_DIR", "documents"))
 
 PORTAL_EMAIL_BLACKLIST = [
     "boss@boss.az",
@@ -123,6 +138,23 @@ def clean_json(raw: str):
 def ask_llm(
     system_prompt: str, user_prompt: str, *, timeout: float | None = None, attempts: int = 5
 ) -> str:
+    if OCI_RUNTIME:
+        url = os.getenv("AI_SERVICE_URL", "").rstrip("/")
+        key = os.getenv("AI_SERVICE_TOKEN", "")
+        if not url or not key:
+            raise AIUnavailable("Daxili AI servisi ayarlanmayıb.")
+        try:
+            response = post(
+                f"{url}/internal/generate",
+                headers={"Authorization": f"Bearer {key}"},
+                json={"system": system_prompt, "input": user_prompt},
+                timeout=(3, (timeout or 120) + 5),
+            )
+            response.raise_for_status()
+            return response.json()["text"]
+        except Exception as exc:
+            raise AIUnavailable("Daxili AI servisi cavab vermədi.") from exc
+
     candidates = [
         MODEL,
         "gemini-3.5-flash-lite",
@@ -133,6 +165,7 @@ def ask_llm(
     models = list(dict.fromkeys(m for m in candidates if m))
     last_err = None
 
+    client = _legacy_client()
     request_client = client if timeout is None else client.with_options(timeout=timeout, max_retries=0)
     for attempt in range(attempts):
         m = models[attempt % len(models)]
@@ -1069,11 +1102,12 @@ def _azerweb_links(keywords: list[str], today: date) -> list[dict]:
     return detailed
 
 
-def collect_source_jobs(page, profile: dict, source_urls: list[str], skip_urls: set | None = None, log=print, should_cancel=None, on_progress=None) -> list[dict]:
+def collect_source_jobs(page, profile: dict, source_urls: list[str], skip_urls: set | None = None, log=print, should_cancel=None, on_progress=None, catalog_keywords: list[str] | None = None) -> list[dict]:
     """Hər mənbədə CV sözləri ilə axtarış edir və son 30 gündən köhnə elanları atır."""
     skip_urls = {url.rstrip("/") for url in (skip_urls or set())}
     should_cancel = should_cancel or (lambda: False)
-    keywords = cv_search_keywords(profile)
+    catalog_mode = catalog_keywords is not None
+    keywords = catalog_keywords if catalog_mode else cv_search_keywords(profile)
     portals = unique_portals(source_urls)
     today = date.today()
     cutoff = today - timedelta(days=MAX_VACANCY_AGE_DAYS)
@@ -1151,7 +1185,7 @@ def collect_source_jobs(page, profile: dict, source_urls: list[str], skip_urls: 
         if "ejob.az" in host:
             recent.sort(key=lambda item: _ejob_id(item["job_url"]), reverse=True)
             chosen = recent[:8]
-        elif len(recent) <= MAX_JOBS:
+        elif catalog_mode or len(recent) <= MAX_JOBS:
             chosen = recent
         else:
             chosen = select_job_links(profile, portal, recent)
@@ -1163,7 +1197,7 @@ def collect_source_jobs(page, profile: dict, source_urls: list[str], skip_urls: 
                 break
             title = item.get("title") or "Vakansiya"
             job_url = (item.get("job_url") or "").rstrip("/")
-            if not job_url or job_url in seen or _level_blocked(title):
+            if not job_url or job_url in seen or (not catalog_mode and _level_blocked(title)):
                 if job_url:
                     seen.add(job_url)
                 continue
@@ -1335,19 +1369,19 @@ def render_tailored_pdf(browser, profile: dict, tailored: dict, pdf_out: Path):
     exp_html = ""
     for item in experiences:
         cleaned_bullets = [re.sub(r"^[•\-\*]\s*", "", str(h).strip()) for h in item.get("highlights", []) if str(h).strip()]
-        bullets = "".join(f"<li>{h}</li>" for h in cleaned_bullets)
+        bullets = "".join(f"<li>{escape(h)}</li>" for h in cleaned_bullets)
         exp_html += f"""
         <div class="job">
             <div class="job-head">
-                <div><strong>{item.get('role', '')}</strong> — {item.get('company', '')}</div>
-                <span>{item.get('period', '')}</span>
+                <div><strong>{escape(item.get('role', ''))}</strong> — {escape(item.get('company', ''))}</div>
+                <span>{escape(item.get('period', ''))}</span>
             </div>
             <ul>{bullets}</ul>
         </div>
         """
 
     skills_str = " • ".join(tailored.get("highlighted_skills") or profile.get("core_skills", []))
-    edu_text = tailored.get("education_text") or "<br>".join(str(e) for e in profile.get("education", []))
+    edu_text = tailored.get("education_text") or "\n".join(str(e) for e in profile.get("education", []))
     lang_text = tailored.get("languages_text") or " • ".join(profile.get("languages", []))
 
     contact_parts = [
@@ -1380,35 +1414,38 @@ def render_tailored_pdf(browser, profile: dict, tailored: dict, pdf_out: Path):
 </style>
 </head>
 <body>
-  <h1>{profile.get('full_name', '')}</h1>
-  <div class="contact">{contact_line}</div>
+  <h1>{escape(profile.get('full_name', ''))}</h1>
+  <div class="contact">{escape(contact_line)}</div>
 
-  <h2>{headers.get('summary', 'PROFESSIONAL SUMMARY')}</h2>
-  <p>{tailored.get('tailored_summary', '')}</p>
+  <h2>{escape(headers.get('summary', 'PROFESSIONAL SUMMARY'))}</h2>
+  <p>{escape(tailored.get('tailored_summary', ''))}</p>
 
-  <h2>{headers.get('skills', 'KEY SKILLS')}</h2>
-  <p>{skills_str}</p>
+  <h2>{escape(headers.get('skills', 'KEY SKILLS'))}</h2>
+  <p>{escape(skills_str)}</p>
 
-  <h2>{headers.get('experience', 'EXPERIENCE')}</h2>
+  <h2>{escape(headers.get('experience', 'EXPERIENCE'))}</h2>
   {exp_html}
 
   <div class="bottom-grid">
     <div class="bottom-col">
-      <h2>{headers.get('education', 'EDUCATION')}</h2>
-      <p>{edu_text}</p>
+      <h2>{escape(headers.get('education', 'EDUCATION'))}</h2>
+      <p>{escape(edu_text).replace(chr(10), '<br>')}</p>
     </div>
     <div class="bottom-col">
-      <h2>{headers.get('languages', 'LANGUAGES')}</h2>
-      <p>{lang_text}</p>
+      <h2>{escape(headers.get('languages', 'LANGUAGES'))}</h2>
+      <p>{escape(lang_text)}</p>
     </div>
   </div>
 </body>
 </html>
 """
     page = browser.new_page()
-    page.set_content(html_doc)
-    page.pdf(path=str(pdf_out), format="A4", print_background=True)
-    page.close()
+    try:
+        page.route("**/*", lambda route: route.abort())
+        page.set_content(html_doc)
+        page.pdf(path=str(pdf_out), format="A4", print_background=True)
+    finally:
+        page.close()
 
 
 def apply_via_email(to_email: str, subject: str, body: str, pdf_path: Path) -> str:

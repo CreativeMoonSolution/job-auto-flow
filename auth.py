@@ -11,6 +11,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import models
@@ -56,8 +57,15 @@ def _upsert_user(db: Session, payload: dict) -> models.User:
             name=payload.get("name"),
         )
         db.add(user)
-        db.commit()
-        db.refresh(user)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            user = db.query(models.User).filter(models.User.firebase_uid == uid).first()
+            if user is None:
+                raise
+        else:
+            db.refresh(user)
     return user
 
 

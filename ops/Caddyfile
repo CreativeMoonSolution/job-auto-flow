@@ -1,0 +1,19 @@
+{$JOBFLOW_WEB_SITE:http://:80} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Cross-Origin-Opener-Policy same-origin-allow-popups
+	}
+
+	@api path /api/v1/* /api/auth/me /healthz
+	handle @api {
+		reverse_proxy api:8000
+	}
+	@legacy path /api/* /output/* /docs /redoc /openapi.json
+	respond @legacy 404
+	handle {
+		root * /srv/current
+		file_server
+	}
+}

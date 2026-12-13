@@ -1,0 +1,7 @@
+services:
+  ai:
+    mem_limit: 192m
+    memswap_limit: 384m
+  worker:
+    mem_limit: 512m
+    memswap_limit: 1g

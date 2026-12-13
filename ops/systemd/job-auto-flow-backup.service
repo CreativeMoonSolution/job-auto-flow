@@ -1,0 +1,10 @@
+[Unit]
+Description=Encrypted Job Auto Flow backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/job-auto-flow-pilot
+ExecStart=/bin/bash ops/backup.sh /var/lib/job-auto-flow/backups /etc/job-auto-flow/backup-recipient.pem
+UMask=0077

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'documents_native.dart'
+    if (dart.library.js_interop) 'documents_web.dart';
 import 'main.dart' show BrandMark;
 import 'platform_api.dart';
 import 'profile.dart';
@@ -38,17 +40,23 @@ class _WorkspaceState extends State<Workspace> {
   int _tab = 0;
   JobFilter _filter = JobFilter.all;
   bool _loading = false, _scanning = false, _signingOut = false;
+  bool _scanStatusUnavailable = false, _refreshAfterScan = false;
+  ScanOperation? _scanOperation;
+  List<String> _selectedScanSources = const [];
   Timer? _poll;
+  Timer? _scanPoll;
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    if (!widget.demo) unawaited(_restoreScan());
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _scanPoll?.cancel();
     _search.dispose();
     _api.close();
     super.dispose();
@@ -73,7 +81,13 @@ class _WorkspaceState extends State<Workspace> {
     } catch (error) {
       if (mounted && !background) setState(() => _error = friendlyError(error));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        if (_refreshAfterScan) {
+          _refreshAfterScan = false;
+          unawaited(_refresh(background: true));
+        }
+      }
     }
   }
 
@@ -93,8 +107,58 @@ class _WorkspaceState extends State<Workspace> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _restoreScan() async {
+    try {
+      final state = await _api.scanState();
+      final operation = state?.operation;
+      if (mounted &&
+          !_scanning &&
+          _scanOperation == null &&
+          operation != null) {
+        _trackScan(operation);
+      }
+    } catch (_) {
+      // The scan button fetches the state again before submitting a scan.
+    }
+  }
+
+  void _trackScan(ScanOperation operation) {
+    final finished =
+        _scanOperation?.active == true &&
+        operation.status == ScanStatus.completed;
+    _scanPoll?.cancel();
+    setState(() {
+      _scanOperation = operation;
+      _scanStatusUnavailable = false;
+    });
+    if (operation.active) {
+      _scheduleScanPoll(operation.id);
+    } else if (finished) {
+      if (_loading) {
+        _refreshAfterScan = true;
+      } else {
+        unawaited(_refresh(background: true));
+      }
+    }
+  }
+
+  void _scheduleScanPoll(String id) {
+    _scanPoll = Timer(const Duration(seconds: 4), () => _pollScan(id));
+  }
+
+  Future<void> _pollScan(String id) async {
+    try {
+      final operation = await _api.scanOperation(id);
+      if (mounted && _scanOperation?.id == id) _trackScan(operation);
+    } catch (_) {
+      if (!mounted || _scanOperation?.id != id) return;
+      setState(() => _scanStatusUnavailable = true);
+      _scheduleScanPoll(id);
+    }
+  }
+
   Future<void> _scan() async {
-    if (_scanning) return;
+    if (_scanning || _scanOperation?.active == true) return;
     setState(() => _scanning = true);
     try {
       if (!widget.demo && await _api.profile() == null) {
@@ -103,8 +167,43 @@ class _WorkspaceState extends State<Workspace> {
         _notice('Skanı başlatmaq üçün əvvəlcə profilinizi yadda saxlayın.');
         return;
       }
-      _notice(await _api.scan());
-      if (mounted) _scheduleRefresh();
+      if (!mounted) return;
+      final state = widget.demo ? null : await _api.scanState();
+      if (!mounted) return;
+      final operation = state?.operation;
+      if (operation != null && operation.active) {
+        _trackScan(operation);
+        return;
+      }
+
+      var sources = const <String>[];
+      if (state != null) {
+        if (state.sources.isEmpty) {
+          _notice('Skan üçün mənbə ayarlanmayıb.');
+          return;
+        }
+        final selection = await showModalBottomSheet<List<String>>(
+          context: context,
+          useSafeArea: true,
+          isScrollControlled: true,
+          showDragHandle: true,
+          builder: (_) => _ScanSourcePicker(
+            sources: state.sources,
+            initialSelection: _selectedScanSources,
+          ),
+        );
+        if (!mounted || selection == null) return;
+        sources = _selectedScanSources = selection;
+      }
+
+      final submission = await _api.scan(sources: sources);
+      if (!mounted) return;
+      if (submission.operation case final operation?) {
+        _trackScan(operation);
+      } else {
+        _notice(submission.message);
+        _scheduleRefresh();
+      }
     } catch (error) {
       _notice(friendlyError(error));
     } finally {
@@ -299,7 +398,17 @@ class _WorkspaceState extends State<Workspace> {
                 sliver: SliverList.list(
                   children: [
                     if (_tab == 0) ...[
-                      SearchHero(scanning: _scanning, onScan: _scan),
+                      SearchHero(
+                        scanning: _scanning,
+                        onScan: _scanOperation?.active == true ? null : _scan,
+                      ),
+                      if (_scanOperation case final operation?) ...[
+                        const SizedBox(height: 12),
+                        _ScanProgress(
+                          operation: operation,
+                          statusUnavailable: _scanStatusUnavailable,
+                        ),
+                      ],
                       const SizedBox(height: 20),
                       TextField(
                         controller: _search,
@@ -409,10 +518,169 @@ class _WorkspaceState extends State<Workspace> {
   }
 }
 
+String _scanSourceName(String source) {
+  final host = Uri.tryParse(source)?.host ?? '';
+  return host.isEmpty ? source : host.replaceFirst(RegExp(r'^www\.'), '');
+}
+
+class _ScanSourcePicker extends StatefulWidget {
+  const _ScanSourcePicker({
+    required this.sources,
+    required this.initialSelection,
+  });
+
+  final List<String> sources, initialSelection;
+
+  @override
+  State<_ScanSourcePicker> createState() => _ScanSourcePickerState();
+}
+
+class _ScanSourcePickerState extends State<_ScanSourcePicker> {
+  late final _picked = widget.sources.toSet().intersection(
+    widget.initialSelection.toSet(),
+  );
+
+  @override
+  Widget build(BuildContext context) => FractionallySizedBox(
+    heightFactor: 0.78,
+    child: SafeArea(
+      top: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Skan mənbələri',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    if (_picked.length == widget.sources.length) {
+                      _picked.clear();
+                    } else {
+                      _picked.addAll(widget.sources);
+                    }
+                  }),
+                  child: Text(
+                    _picked.length == widget.sources.length
+                        ? 'Seçimi təmizlə'
+                        : 'Hamısını seç',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: widget.sources.length,
+              itemBuilder: (context, index) {
+                final source = widget.sources[index];
+                return CheckboxListTile(
+                  title: Text(_scanSourceName(source)),
+                  value: _picked.contains(source),
+                  onChanged: (selected) => setState(() {
+                    if (selected == true) {
+                      _picked.add(source);
+                    } else {
+                      _picked.remove(source);
+                    }
+                  }),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+            child: FilledButton(
+              onPressed: _picked.isEmpty
+                  ? null
+                  : () => Navigator.pop(
+                      context,
+                      widget.sources.where(_picked.contains).toList(),
+                    ),
+              child: Text('Skanı başlat (${_picked.length})'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ScanProgress extends StatelessWidget {
+  const _ScanProgress({
+    required this.operation,
+    required this.statusUnavailable,
+  });
+
+  final ScanOperation operation;
+  final bool statusUnavailable;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, status) = switch (operation.status) {
+      ScanStatus.queued => (Icons.hourglass_empty, 'Skan növbədədir'),
+      ScanStatus.running => (Icons.radar_rounded, 'Skan icra olunur'),
+      ScanStatus.completed => (Icons.check_circle_outline, 'Skan tamamlandı'),
+      ScanStatus.failed => (Icons.error_outline, 'Skan baş tutmadı'),
+    };
+    final currentSource = operation.currentSource;
+    final theme = Theme.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Card(
+        margin: EdgeInsets.zero,
+        color: theme.colorScheme.surfaceContainerLow,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(status, style: theme.textTheme.titleMedium),
+                  ),
+                ],
+              ),
+              if (operation.total > 0) ...[
+                const SizedBox(height: 8),
+                if (operation.active) ...[
+                  LinearProgressIndicator(
+                    value: (operation.processed / operation.total).clamp(0, 1),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Text(
+                  '${operation.processed}/${operation.total} mənbə yoxlanıb',
+                ),
+              ],
+              if (currentSource != null &&
+                  operation.status == ScanStatus.running)
+                Text('Hazırda yoxlanır · ${_scanSourceName(currentSource)}'),
+              if (statusUnavailable)
+                const Text(
+                  'Status yenilənmədi. Bir az sonra təkrar yoxlanacaq.',
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SearchHero extends StatelessWidget {
   const SearchHero({super.key, required this.scanning, required this.onScan});
   final bool scanning;
-  final VoidCallback onScan;
+  final VoidCallback? onScan;
 
   @override
   Widget build(BuildContext context) => ClipRRect(
@@ -450,9 +718,8 @@ class SearchHero extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   'Sizə uyğun işlər',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.headlineMedium?.copyWith(color: Colors.white),
+                  style: Theme.of(context).textTheme.headlineMedium
+                      ?.copyWith(color: Colors.white),
                 ),
                 const SizedBox(height: 6),
                 const Text(
@@ -726,12 +993,8 @@ class _JobDetailsState extends State<JobDetails> {
       if (job.cvReady) {
         final bytes = await widget.pdf();
         if (!mounted) return;
-        final saved = await const MethodChannel('job_auto_flow/documents')
-            .invokeMethod<bool>('savePdf', {
-              'bytes': bytes,
-              'name': 'CV_${job.id}.pdf',
-            });
-        if (mounted && saved == true) {
+        final saved = await savePdf(bytes, 'CV_${job.id}.pdf');
+        if (mounted && saved) {
           setState(() => _message = 'PDF yadda saxlanıldı.');
         }
       } else {

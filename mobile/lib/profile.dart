@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'documents_native.dart'
+    if (dart.library.js_interop) 'documents_web.dart';
 import 'platform_api.dart';
 
 const _fields = {
@@ -104,8 +106,7 @@ class _ProfilePageState extends State<ProfilePage> {
       _importError = null;
     });
     try {
-      final bytes = await const MethodChannel('job_auto_flow/documents')
-          .invokeMethod<Uint8List>('pickPdf');
+      final bytes = await pickPdf();
       if (bytes == null || !mounted) return;
       final draft = await widget.api.importCv(bytes);
       if (!mounted) return;

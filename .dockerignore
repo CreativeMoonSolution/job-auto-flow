@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!.dockerignore
+!requirements.txt
+!*.py
+!sources.txt
+!static/
+!static/**
+!templates/
+!templates/**
