@@ -1,0 +1,9 @@
+[Unit]
+Description=Encrypt and upload the Job Auto-Flow production backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/job-auto-flow
+ExecStart=/bin/bash ops/production-backup.sh /var/lib/job-auto-flow/production-backups /etc/job-auto-flow/backup-recipient.pem

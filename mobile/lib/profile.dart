@@ -46,10 +46,11 @@ class _ProfilePageState extends State<ProfilePage> {
   };
   Map<String, dynamic> _profile = {};
   bool _started = false, _loading = false, _saving = false, _importing = false;
+  bool _deletionEnabled = false, _deleting = false;
   int _importRevision = 0;
   String? _loadError, _saveError, _message, _importError, _importNotice;
 
-  bool get _busy => _saving || _importing;
+  bool get _busy => _saving || _importing || _deleting;
 
   @override
   void initState() {
@@ -84,10 +85,52 @@ class _ProfilePageState extends State<ProfilePage> {
       for (final entry in _inputs.entries) {
         entry.value.text = _fieldText(entry.key, _profile[entry.key]);
       }
+      if (widget.api case final AccountLifecycleApi lifecycle) {
+        final enabled = await lifecycle.canDeleteAccount().catchError(
+          (_) => false,
+        );
+        if (mounted) _deletionEnabled = enabled;
+      }
     } catch (error) {
       if (mounted) setState(() => _loadError = friendlyError(error));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _deleteAccount() async {
+    if (_busy || widget.api is! AccountLifecycleApi) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Hesabı sil'),
+        content: const Text(
+          'Profiliniz, vakansiyalara aid tarixçəniz və CV fayllarınız silinəcək.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Ləğv et'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Hesabı sil'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await (widget.api as AccountLifecycleApi).deleteAccount();
+      if (mounted) widget.onSignOut?.call();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(friendlyError(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _deleting = false);
     }
   }
 
@@ -400,6 +443,11 @@ class _ProfilePageState extends State<ProfilePage> {
               icon: const Icon(Icons.logout_rounded),
               label: const Text('Çıxış'),
             ),
+            if (_deletionEnabled)
+              TextButton(
+                onPressed: _busy ? null : _deleteAccount,
+                child: const Text('Hesabı sil'),
+              ),
           ],
         ),
       ),

@@ -9,8 +9,10 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+import catalog
 import main
 import models
+import operations
 import profiles
 import state_sync
 import telegram_bot
@@ -135,9 +137,17 @@ def _save_seen_urls_to_db(user_id: str, urls):
         db.close()
 
 
-def _save_jobs_to_db(user_id: str, jobs: list[dict]):
+def _save_jobs_to_db(user_id: str, jobs: list[dict], *, shared=False, lease=None):
     db = SessionLocal()
     try:
+        vacancy_ids = {}
+        if shared:
+            owner = db.get(models.User, user_id, with_for_update=True)
+            if owner is None or owner.deletion_requested_at:
+                return
+            if not operations.owns_lease(db, lease):
+                raise RuntimeError("Scan lease expired before publishing results.")
+            vacancy_ids = catalog.upsert(db, jobs)
         existing = {
             (job.job_url or "").rstrip("/"): job
             for job in db.query(models.Job).filter(models.Job.user_id == user_id)
@@ -151,8 +161,12 @@ def _save_jobs_to_db(user_id: str, jobs: list[dict]):
                 job = models.Job(user_id=user_id, job_url=result["job_url"])
                 db.add(job)
                 existing[url] = job
-            for field in ("source", "company", "title", "hr_email", "posted_at", "salary", "raw_text"):
-                setattr(job, field, result.get(field) or "")
+            if shared:
+                job.vacancy_id = vacancy_ids[url]
+            else:
+                for field in catalog.PUBLIC_FIELDS:
+                    setattr(job, field, result.get(field) or "")
+            job.hr_email = result.get("hr_email") or ""
             job.match_score = int(result.get("match_score") or 0)
             job.selected = bool(result.get("selected"))
             if not job.cv_ready:

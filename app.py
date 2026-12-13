@@ -9,14 +9,14 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, UploadFile, File, HTTPException, Request
+from fastapi import Depends, FastAPI, UploadFile, File, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 from playwright.sync_api import sync_playwright
-from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select, text, tuple_
+from sqlalchemy.orm import Session, defer, joinedload
 from starlette.concurrency import run_in_threadpool
 import openpyxl
 
@@ -26,15 +26,17 @@ import operations
 import profiles
 import telegram_bot
 import cv_draft
-from auth import get_current_user
-from database import engine, get_db, init_db
+import account_lifecycle
+import document_store
+from auth import get_current_user, verified_claims
+from database import engine, get_db, init_db, verify_schema
 
 @asynccontextmanager
 async def _lifespan(_app):
     if main.OCI_RUNTIME:
         if engine.dialect.name != "postgresql":
             raise RuntimeError("OCI deployment requires PostgreSQL.")
-        init_db()
+        verify_schema()
         yield
         return
     try:
@@ -855,19 +857,20 @@ def _profile_to_dict(p: models.Profile) -> dict:
 
 
 def _job_to_dict(j: models.Job) -> dict:
+    vacancy = j.vacancy or j
     return {
         "id": j.id,
-        "source": j.source or "",
+        "source": vacancy.source or "",
         "job_url": j.job_url or "",
-        "company": j.company or "",
-        "title": j.title or "",
+        "company": vacancy.company or "",
+        "title": vacancy.title or "",
         "match_score": j.match_score or 0,
         "selected": bool(j.selected),
         "hr_email": j.hr_email or "",
         "cv_ready": bool(j.cv_ready),
         "status": j.status or "",
-        "posted_at": j.posted_at or "",
-        "salary": j.salary or "",
+        "posted_at": vacancy.posted_at or "",
+        "salary": vacancy.salary or "",
         "email_subject": j.email_subject or "",
         "cover_letter": j.cover_letter or "",
         "pdf_url": j.pdf_url or "",
@@ -902,6 +905,12 @@ def v1_save_profile(
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if main.OCI_RUNTIME:
+        locked_user = db.get(models.User, user.id, with_for_update=True)
+        if locked_user is None or locked_user.deletion_requested_at:
+            raise HTTPException(403, "Hesab silinmə mərhələsindədir.")
+        if len(payload.model_dump_json().encode()) > 32_000:
+            raise HTTPException(413, "Profil məlumatları çox böyükdür.")
     profile = db.query(models.Profile).filter(models.Profile.user_id == user.id).first()
     if not profile:
         profile = models.Profile(user_id=user.id)
@@ -971,6 +980,7 @@ def _parse_profile_draft(content: bytearray) -> dict:
 async def v1_import_cv(
     request: Request,
     _user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if media_type != "application/pdf":
@@ -984,7 +994,14 @@ async def v1_import_cv(
     if not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=422, detail="Etibarlı PDF faylı seçin.")
 
+    if main.OCI_RUNTIME:
+        await run_in_threadpool(_charge_cv_import, db, _user.id)
     return {"profile": await run_in_threadpool(_parse_profile_draft, content)}
+
+
+def _charge_cv_import(db, user_id):
+    operations.consume_quota(db, user_id, "cv_import")
+    db.commit()
 
 
 @app.post("/api/v1/device-token")
@@ -1008,18 +1025,28 @@ def v1_register_device(
 def v1_jobs(
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=100),
+    cursor: str | None = Query(None, max_length=64),
 ):
-    jobs = (
-        db.query(models.Job)
-        .filter(models.Job.user_id == user.id)
-        .order_by(models.Job.match_score.desc())
-        .all()
+    score = func.coalesce(models.Job.match_score, 0)
+    query = db.query(models.Job).options(
+        defer(models.Job.pdf_b64), defer(models.Job.raw_text), joinedload(models.Job.vacancy).defer(models.Vacancy.raw_text),
     )
-    return {"jobs": [_job_to_dict(j) for j in jobs]}
+    query = query.filter(models.Job.user_id == user.id)
+    if cursor:
+        anchor = db.execute(select(score, models.Job.id).where(
+            models.Job.id == cursor, models.Job.user_id == user.id,
+        )).one_or_none()
+        if not anchor:
+            raise HTTPException(404, "Səhifə göstəricisi tapılmadı.")
+        query = query.filter(tuple_(score, models.Job.id) < (anchor[0], anchor[1]))
+    rows = query.order_by(score.desc(), models.Job.id.desc()).limit(limit + 1).all()
+    return {"jobs": [_job_to_dict(j) for j in rows[:limit]],
+            "next_cursor": rows[limit - 1].id if len(rows) > limit else None}
 
 
 class ScanRequest(BaseModel):
-    sources: list[str] = []
+    sources: list[str] = Field(default_factory=list, max_length=40)
 
 
 @app.get("/api/v1/scan")
@@ -1050,6 +1077,7 @@ def v1_scan(
     payload: ScanRequest,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(None, max_length=128),
 ):
     profile = db.query(models.Profile).filter(models.Profile.user_id == user.id).first()
     if not profile:
@@ -1064,7 +1092,7 @@ def v1_scan(
         data = {"sources": list(dict.fromkeys(picked or catalog_sources()))}
         if not data["sources"]:
             raise HTTPException(503, "Skan mənbələri ayarlanmayıb.")
-        operation = operations.enqueue(db, user.id, "scan", data, _profile_to_dict(profile))
+        operation = operations.enqueue(db, user.id, "scan", data, _profile_to_dict(profile), idempotency_key)
         return {
             "ok": True,
             "detail": "Skan növbədədir.",
@@ -1078,7 +1106,7 @@ def v1_scan(
 
 
 class GenerateCVPayload(BaseModel):
-    job_ids: list[str] = []
+    job_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
 @app.post("/api/v1/jobs/generate-cv")
@@ -1086,6 +1114,7 @@ def v1_generate_cv(
     payload: GenerateCVPayload,
     user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    idempotency_key: str | None = Header(None, max_length=128),
 ):
     if not payload.job_ids:
         raise HTTPException(status_code=400, detail="CV üçün vakansiya seçilməyib.")
@@ -1102,7 +1131,7 @@ def v1_generate_cv(
         raise HTTPException(status_code=404, detail="Vakansiya tapılmadı. Siyahını yeniləyin.")
     if main.OCI_RUNTIME:
         operation = operations.enqueue(
-            db, user.id, "cv", {"job_ids": sorted(job_ids)}, _profile_to_dict(profile),
+            db, user.id, "cv", {"job_ids": sorted(job_ids)}, _profile_to_dict(profile), idempotency_key,
         )
         return {"ok": True, "detail": "CV hazırlanması növbədədir.", "operation_id": operation.id}
     failed = telegram_bot._dispatch_workflow(
@@ -1135,13 +1164,46 @@ def v1_job_pdf(
     db: Session = Depends(get_db),
 ):
     job = db.query(models.Job).filter(models.Job.id == job_id, models.Job.user_id == user.id).first()
-    if job and main.OCI_RUNTIME:
-        pdf = main.DOCUMENTS_DIR / f"{job.id}.pdf"
-        if job.cv_ready and pdf.is_file():
-            return FileResponse(pdf, media_type="application/pdf")
+    if job and main.OCI_RUNTIME and job.cv_ready:
+        if document := document_store.serve(main.DOCUMENTS_DIR, job.id, job.document_key):
+            return document
     if not job or not job.pdf_b64:
         raise HTTPException(status_code=404, detail="PDF tapılmadı")
-    return Response(content=base64.b64decode(job.pdf_b64), media_type="application/pdf")
+    return Response(content=base64.b64decode(job.pdf_b64), media_type="application/pdf",
+                    headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/v1/account/capabilities")
+def account_capabilities(_user: models.User = Depends(get_current_user)):
+    return {"deletion_enabled": main.OCI_RUNTIME and account_lifecycle.enabled()}
+
+
+@app.delete("/api/v1/account", status_code=202)
+def v1_delete_account(claims: dict = Depends(verified_claims), db: Session = Depends(get_db)):
+    if not main.OCI_RUNTIME or not account_lifecycle.enabled():
+        raise HTTPException(503, "Hesab silinməsi hazırda əlçatan deyil.")
+    authenticated_at = claims.get("auth_time")
+    if not isinstance(authenticated_at, int) or time.time() - authenticated_at > 600:
+        raise HTTPException(403, "Hesabın silinməsi üçün yenidən daxil olun.")
+    user = db.scalar(select(models.User).where(models.User.firebase_uid == claims["sub"]).with_for_update())
+    if user is None:
+        raise HTTPException(404, "Hesab tapılmadı.")
+    if not user.deletion_requested_at:
+        user.deletion_requested_at = operations.utcnow()
+        active = db.scalars(select(models.BackgroundOperation).where(
+            models.BackgroundOperation.user_id == user.id,
+            models.BackgroundOperation.status.in_(("queued", "running")),
+        ).with_for_update()).all()
+        for operation in active:
+            operations.finish(operation, "failed")
+    pending_deletion = db.scalar(select(models.BackgroundOperation.id).where(
+        models.BackgroundOperation.user_id == user.id, models.BackgroundOperation.kind == "delete_account",
+        models.BackgroundOperation.status.in_(("queued", "running")),
+    ))
+    if not pending_deletion:
+        db.add(models.BackgroundOperation(user_id=user.id, kind="delete_account", payload={}))
+    db.commit()
+    return {"ok": True}
 
 
 if __name__ == "__main__":

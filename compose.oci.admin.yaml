@@ -1,0 +1,29 @@
+services:
+  admin:
+    image: job-auto-flow-admin:pilot
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    environment:
+      JOB_RUNTIME: oci
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set the Firebase project ID}
+      JOBFLOW_ADMIN_UIDS: ${JOBFLOW_ADMIN_UIDS:?Set the admin Firebase UID allowlist}
+    ports:
+      - "127.0.0.1:8088:8080"
+    volumes:
+      - /var/lib/job-auto-flow/admin-status:/run/jobflow-status:ro
+      - /etc/job-auto-flow/admin/firebase.json:/run/jobflow-config/firebase.json:ro
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      driver: json-file
+      options:
+        max-size: '5m'
+        max-file: '2'

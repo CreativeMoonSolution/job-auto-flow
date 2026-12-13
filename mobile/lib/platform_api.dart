@@ -140,7 +140,12 @@ abstract interface class PlatformApi {
   void close();
 }
 
-class LiveApi implements PlatformApi {
+abstract interface class AccountLifecycleApi {
+  Future<bool> canDeleteAccount();
+  Future<void> deleteAccount();
+}
+
+class LiveApi implements PlatformApi, AccountLifecycleApi {
   LiveApi(this.user, {http.Client? client, Uri? origin})
     : _client = client ?? http.Client(),
       _origin = origin ?? _configuredOrigin();
@@ -163,6 +168,7 @@ class LiveApi implements PlatformApi {
     bool pdf = false,
     Uint8List? upload,
     bool allowMissingRoute = false,
+    Map<String, String>? query,
   }) async {
     final isLoopback =
         _origin.scheme == 'http' &&
@@ -185,6 +191,7 @@ class LiveApi implements PlatformApi {
         'v1',
         ...path,
       ],
+      queryParameters: query,
     );
     Future<http.Response> send(bool refresh) async {
       final token = await user.getIdToken(refresh).timeout(_timeout);
@@ -254,11 +261,37 @@ class LiveApi implements PlatformApi {
 
   @override
   Future<List<Job>> jobs() async {
-    final data = _readJson(await _request('GET', ['jobs']));
-    return (data['jobs'] as List)
-        .cast<Map<String, dynamic>>()
-        .map(Job.fromJson)
-        .toList();
+    final jobs = <String, Job>{};
+    final visited = <String>{};
+    String? cursor;
+    do {
+      final data = _readJson(
+        await _request('GET', [
+          'jobs',
+        ], query: cursor == null ? null : {'cursor': cursor}),
+      );
+      for (final row in (data['jobs'] as List).cast<Map<String, dynamic>>()) {
+        final job = Job.fromJson(row);
+        jobs[job.id] = job;
+      }
+      cursor = data['next_cursor'] as String?;
+    } while (cursor != null && visited.add(cursor));
+    return jobs.values.toList();
+  }
+
+  @override
+  Future<bool> canDeleteAccount() async {
+    final response = await _request('GET', [
+      'account',
+      'capabilities',
+    ], allowMissingRoute: true);
+    return response.statusCode == 200 &&
+        _readJson(response)['deletion_enabled'] == true;
+  }
+
+  @override
+  Future<void> deleteAccount() async {
+    await _request('DELETE', ['account']);
   }
 
   @override

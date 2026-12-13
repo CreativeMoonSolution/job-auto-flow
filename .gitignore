@@ -16,3 +16,9 @@ profiles/
 job_autoflow.db
 information/video/node_modules/
 information/video/.remotion/
+.env.production
+.env.staging
+.secrets/
+*.jks
+*.keystore
+/web/

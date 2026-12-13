@@ -5,6 +5,9 @@ x-app-environment: &app-environment
   AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env.oci}
   AI_MODEL_SCOPE: ${AI_MODEL_SCOPE:-private}
   JOB_CATALOG_TERMS: ${JOB_CATALOG_TERMS:-Analitik,Proqramçı,Mühasib,Satış,Müştəri xidməti,Marketinq}
+  JOBFLOW_SCAN_HOURLY_LIMIT: ${JOBFLOW_SCAN_HOURLY_LIMIT:-10}
+  JOBFLOW_CV_HOURLY_LIMIT: ${JOBFLOW_CV_HOURLY_LIMIT:-10}
+  JOBFLOW_CV_IMPORT_HOURLY_LIMIT: ${JOBFLOW_CV_IMPORT_HOURLY_LIMIT:-10}
 
 x-logging: &logging
   driver: json-file
@@ -30,6 +33,7 @@ services:
       retries: 12
 
   ai:
+    image: ${COMPOSE_PROJECT_NAME:-job-auto-flow-pilot}-ai:${JOBFLOW_RELEASE_TAG:-latest}
     build:
       context: .
       target: ai
@@ -49,6 +53,7 @@ services:
       retries: 6
 
   api:
+    image: ${COMPOSE_PROJECT_NAME:-job-auto-flow-pilot}-api:${JOBFLOW_RELEASE_TAG:-latest}
     build:
       context: .
       target: api
@@ -59,8 +64,6 @@ services:
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID in .env.oci}
     depends_on:
       db:
-        condition: service_healthy
-      ai:
         condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
@@ -73,7 +76,8 @@ services:
       start_period: 45s
       retries: 6
 
-  worker:
+  worker: &worker
+    image: ${COMPOSE_PROJECT_NAME:-job-auto-flow-pilot}-worker:${JOBFLOW_RELEASE_TAG:-latest}
     build:
       context: .
       target: worker
@@ -88,11 +92,25 @@ services:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "test", "-f", "/tmp/job-flow-worker-ready"]
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/job-flow-worker-ready').st_mtime < 60"]
       interval: 20s
       timeout: 15s
       start_period: 45s
       retries: 6
+
+  worker-cv:
+    <<: *worker
+    profiles: [production-workers]
+    environment:
+      <<: *app-environment
+      JOBFLOW_WORKER_KINDS: cv,delete_account
+
+  collector:
+    <<: *worker
+    profiles: [production-workers]
+    environment:
+      <<: *app-environment
+      JOBFLOW_WORKER_MODE: collector
 
 volumes:
   database:

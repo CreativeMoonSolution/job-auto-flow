@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Job Auto-Flow admin panel status
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=60s
+
+[Install]
+WantedBy=timers.target

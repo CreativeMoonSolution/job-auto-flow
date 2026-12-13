@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Auto-Flow · Admin</title>
+  <link rel="stylesheet" href="/admin/panel.css">
+  <script type="module" src="/admin/panel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">Job Auto-Flow <span>Admin</span></span>
+    <button id="sign-out" type="button" hidden>Çıxış</button>
+  </header>
+  <main>
+    <section id="login" class="section login">
+      <h1>Sistemə nəzarət</h1>
+      <p>Davam etmək üçün admin səlahiyyətli Google hesabınızla daxil olun.</p>
+      <button id="sign-in" class="primary" type="button" disabled>Google ilə daxil ol</button>
+    </section>
+    <p id="message" class="notice" role="status" aria-live="polite" hidden></p>
+    <div id="dashboard" hidden>
+      <div class="page-heading">
+        <div><h1>Sistemin vəziyyəti</h1><p id="updated"></p></div>
+        <button id="refresh" type="button">Yenilə</button>
+      </div>
+      <div class="overview" id="overview"></div>
+      <section class="section">
+        <h2>Servislər</h2>
+        <ul class="services" id="services" aria-label="Servislərin vəziyyəti"></ul>
+      </section>
+      <section class="section">
+        <h2>İş növbəsi</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>İş</th><th>Vəziyyət</th><th>Say</th><th>Ən köhnə qeyd</th></tr></thead>
+          <tbody id="queue"></tbody>
+        </table></div>
+      </section>
+      <section class="section">
+        <h2>Vakansiya mənbələri</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Mənbə</th><th>Son yenilənmə</th><th>Vəziyyət</th></tr></thead>
+          <tbody id="sources"></tbody>
+        </table></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

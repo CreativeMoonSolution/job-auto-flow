@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Job Auto-Flow production workers, catalog, queue and backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/srv/job-auto-flow
+ExecStart=/bin/bash ops/production-health.sh

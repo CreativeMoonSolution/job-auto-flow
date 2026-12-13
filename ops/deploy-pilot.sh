@@ -21,8 +21,8 @@ if [[ ! "$firebase_project_id" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
 fi
 
 printf 'Tətbiq faylları VM-ə köçürülür.\n'
-tar -czf - Dockerfile .dockerignore requirements.txt compose.oci.yaml compose.oci.micro.yaml \
-    sources.txt static templates ./*.py ops/verify-pilot.sh ops/verify_pilot.py |
+tar -czf - Dockerfile .dockerignore requirements.txt requirements.production.txt alembic.ini migrations \
+    compose.oci.yaml compose.oci.micro.yaml sources.txt static templates ./*.py ops/verify-pilot.sh ops/verify_pilot.py |
     "${oracle_ssh[@]}" 'mkdir -p -m 0700 "$HOME/job-auto-flow-pilot" && umask 022 && tar -xzf - -C "$HOME/job-auto-flow-pilot"'
 
 "${oracle_ssh[@]}" "bash -s -- $firebase_project_id $worker_mode" <<'REMOTE'
@@ -83,6 +83,7 @@ if [[ "$2" == --with-worker ]]; then
     "${compose[@]}" build worker
 fi
 "${compose[@]}" up -d --no-build --wait --wait-timeout 240 db ai
+"${compose[@]}" run --rm --no-deps -T api alembic upgrade head
 if ! "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 240 api; then
     "${compose[@]}" ps -a db api || true
     "${compose[@]}" logs --no-color --tail 80 api || true

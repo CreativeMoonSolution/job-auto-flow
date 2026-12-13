@@ -2,6 +2,12 @@
 !Dockerfile
 !.dockerignore
 !requirements.txt
+!requirements.production.txt
+!alembic.ini
+!migrations/
+!migrations/env.py
+!migrations/versions/
+!migrations/versions/*.py
 !*.py
 !sources.txt
 !static/

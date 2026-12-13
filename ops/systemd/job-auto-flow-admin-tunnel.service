@@ -1,0 +1,11 @@
+[Unit]
+Description=Private SSH tunnel to the Job Auto-Flow admin panel
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/bash %h/job-auto-flow/ops/admin-tunnel.sh
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

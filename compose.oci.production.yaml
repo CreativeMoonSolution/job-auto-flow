@@ -1,0 +1,49 @@
+x-storage: &storage
+  JOBFLOW_DOCUMENT_BUCKET: ${JOBFLOW_DOCUMENT_BUCKET:?Set a private document bucket}
+  JOBFLOW_S3_ENDPOINT: ${JOBFLOW_S3_ENDPOINT:?Set the HTTPS object storage endpoint}
+  AWS_REGION: ${AWS_REGION:?Set the object storage region}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set the object storage access key}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set the object storage secret key}
+
+services:
+  api:
+    environment:
+      <<: *storage
+      JOBFLOW_ACCOUNT_DELETION: enabled
+    command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--limit-concurrency", "64"]
+
+  worker:
+    environment:
+      JOBFLOW_WORKER_KINDS: scan
+      JOBFLOW_CATALOG_MODE: scheduled
+
+  worker-cv:
+    environment:
+      <<: *storage
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set the production Firebase project}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+    volumes:
+      - type: bind
+        source: ${JOBFLOW_FIREBASE_ADMIN_FILE:?Set the server-side Firebase credential path}
+        target: /run/secrets/firebase-admin.json
+        read_only: true
+
+  collector:
+    environment:
+      DATABASE_URL: ${JOBFLOW_COLLECTOR_DATABASE_URL:?Set the collector database role connection}
+      AI_SERVICE_URL: ""
+      AI_SERVICE_TOKEN: ""
+
+  web:
+    environment:
+      JOBFLOW_WEB_SITE: ${JOBFLOW_WEB_SITE:?Set the public HTTPS hostname}
+
+  backup-uploader:
+    image: ${COMPOSE_PROJECT_NAME:-job-auto-flow-production}-api:${JOBFLOW_RELEASE_TAG:?Set the release tag}
+    profiles: [backup]
+    environment:
+      JOBFLOW_BACKUP_BUCKET: ${JOBFLOW_BACKUP_BUCKET:?Set a private backup bucket}
+      JOBFLOW_S3_ENDPOINT: ${JOBFLOW_S3_ENDPOINT:?Set the HTTPS object storage endpoint}
+      AWS_REGION: ${AWS_REGION:?Set the object storage region}
+      AWS_ACCESS_KEY_ID: ${JOBFLOW_BACKUP_ACCESS_KEY_ID:?Set the backup uploader access key}
+      AWS_SECRET_ACCESS_KEY: ${JOBFLOW_BACKUP_SECRET_ACCESS_KEY:?Set the backup uploader secret key}

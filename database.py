@@ -47,6 +47,26 @@ def init_db():
     _apply_light_migrations()
 
 
+def migrate_db(revision="head"):
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+
+    command.upgrade(Config(str(Path(__file__).with_name("alembic.ini"))), revision)
+
+
+def verify_schema():
+    from pathlib import Path
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(Path(__file__).with_name("alembic.ini")))
+    with engine.connect() as connection:
+        if set(MigrationContext.configure(connection).get_current_heads()) != set(ScriptDirectory.from_config(config).get_heads()):
+            raise RuntimeError("Apply database migrations before starting the API.")
+
+
 def _apply_light_migrations():
     """Alembic olmadan yüngül miqrasiya — mövcud cədvələ yeni sütunlar əlavə edir.
 

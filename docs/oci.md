@@ -49,6 +49,18 @@ Oracle-da `job-auto-flow-backup.timer` hər gün 02:00 UTC-də PostgreSQL və PD
 
 `ops/migrate_legacy.py` yerli profil arxivini və GitHub-dakı şifrəli vəziyyəti birləşdirir. Köçürmə e-poçt üzrə təsdiqlənmiş mövcud Oracle hesabını seçir, boş profil sahələrini doldurur və elanları URL üzrə təkrarsız əlavə edir. `import` ilkin yoxlama aparır. Yazmaq üçün `import --apply` istifadə edilir.
 
+## Admin panelinə uzaqdan giriş
+
+Panel ayrıca konteynerdə Oracle VM-də `127.0.0.1:8088` üzərindən işləyir. SSH konfiqurasiyası olan kompüterdə `bash ops/admin-tunnel.sh` işlədin, sonra brauzerdə `http://localhost:18088/admin` ünvanını açın. Bu ünvan SSH tuneli ilə Oracle-dakı panelə ötürülür. Admin səlahiyyətli Google hesabı ilə daxil olun.
+
+Repo `~/job-auto-flow` qovluğundadırsa, tuneli istifadəçi sessiyası ilə birlikdə avtomatik açmaq üçün `ops/systemd/job-auto-flow-admin-tunnel.service` faylını `~/.config/systemd/user/` qovluğuna köçürün. `systemctl --user daemon-reload` və `systemctl --user enable --now job-auto-flow-admin-tunnel.service` əmrlərini işlədin. Servis bağlantı kəsildikdə yenidən qoşulur. `localhost` ünvanını tunel işləyən kompüterin brauzerində açın.
+
+Panel servis vəziyyətini, növbənin saylarını, mənbələrin son yenilənməsini və VM-dəki son şifrəli nüsxəni göstərir. VM-də yoxlama prosesi dəqiqədə bir ümumiləşdirilmiş hesabat yazır. Panel yalnız həmin hesabatı oxuyur. Uğursuz işlər paneldən avtomatik təkrarlanmır.
+
+`bash ops/deploy-admin.sh` admin servisini pilot servislərdən ayrı yerləşdirir. İlk quraşdırmada mövcud Firebase hesabı ilə bağlı yalnız bir profil varsa, həmin hesabın UID-si admin siyahısına əlavə edilir. Daha çox hesab olduqda konkret UID-ni `JOBFLOW_ADMIN_UID` ilə göstərin. Panel üçün mövcud Firebase Web tətbiqinin konfiqurasiyası istifadə olunur.
+
 ## İctimai açılış
+
+Staging sınaqları, imzalı AAB, HTTPS, ayrı worker-lər və production ehtiyat nüsxələri üçün [production təlimatına](production.md) baxın.
 
 Domen ayrıldıqda Caddy üçün `JOBFLOW_WEB_SITE`, `JOBFLOW_WEB_BIND`, `JOBFLOW_WEB_HTTP_PORT` və `JOBFLOW_WEB_HTTPS_PORT` dəyərləri sazlanır. DNS Oracle IP-sinə yönəldilir və HTTPS üçün tələb olunan giriş portları açılır. Android buraxılışı eyni HTTPS ünvanı ilə yığılır. [Caddy HTTPS tələbləri](https://caddyserver.com/docs/automatic-https)
